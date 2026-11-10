@@ -18,12 +18,11 @@ export default function StatCard({ stat, index }) {
         <div className="relative flex items-start justify-between gap-3">
           <div>
             <p className="text-[11px] font-medium text-nexus-muted sm:text-xs">{stat.label}</p>
-            <p className="mt-3 text-2xl font-semibold tracking-tight text-white sm:text-[28px]">{stat.value}</p>
+          <p className="mt-3 text-2xl font-semibold tracking-tight text-white sm:text-[28px]">{stat.value}</p>
           </div>
           <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${tones[stat.tone]}`}><Icon size={17} strokeWidth={1.8} /></span>
         </div>
         <div className="relative mt-4 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px]">
-          <span className="font-medium text-emerald-400">{stat.change}</span>
           <span className="text-slate-600">{stat.detail}</span>
         </div>
       </GlassCard>

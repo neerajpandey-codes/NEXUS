@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { getSettingsStorageKey, readSettingsPreferences, writeSettingsPreferences } from './settingsStorage.js'
+
+const USER_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const USER_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+
+function memoryStorage(initial = []) {
+  const values = new Map(initial)
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    values,
+  }
+}
+
+test('settings persistence is isolated by authenticated UUID and switches without fallback leakage', () => {
+  const storage = memoryStorage()
+  assert.notEqual(getSettingsStorageKey(USER_A), getSettingsStorageKey(USER_B))
+  writeSettingsPreferences(USER_A, { appearance: 'aurora', general: { compact: true } }, storage)
+  writeSettingsPreferences(USER_B, { appearance: 'dusk', general: { compact: false } }, storage)
+
+  assert.equal(readSettingsPreferences(USER_A, storage).appearance, 'aurora')
+  assert.equal(readSettingsPreferences(USER_A, storage).general.compact, true)
+  assert.equal(readSettingsPreferences(USER_B, storage).appearance, 'dusk')
+  assert.equal(readSettingsPreferences(USER_B, storage).general.compact, false)
+})
+
+test('guest UUID preferences persist separately from signed-out local settings', () => {
+  const storage = memoryStorage()
+  const guestKey = getSettingsStorageKey(USER_A)
+  const localKey = getSettingsStorageKey(null)
+  assert.notEqual(guestKey, localKey)
+  writeSettingsPreferences(USER_A, { general: { language: 'Hindi', enterToSend: false } }, storage)
+  writeSettingsPreferences(null, { appearance: 'dusk' }, storage)
+  assert.equal(readSettingsPreferences(USER_A, storage).general.language, 'Hindi')
+  assert.equal(readSettingsPreferences(null, storage).appearance, 'dusk')
+  assert.equal(readSettingsPreferences(null, storage).general.language, 'English (US)')
+})
+
+test('invalid authenticated identities fail closed instead of using the signed-out namespace', () => {
+  const storage = memoryStorage([[getSettingsStorageKey(null), JSON.stringify({ appearance: 'dusk' })]])
+  assert.equal(getSettingsStorageKey('not-a-uuid'), null)
+  assert.equal(readSettingsPreferences('not-a-uuid', storage).appearance, 'midnight')
+  assert.equal(writeSettingsPreferences('not-a-uuid', { appearance: 'aurora' }, storage), false)
+  assert.equal(readSettingsPreferences(null, storage).appearance, 'dusk')
+})
+
+test('legacy unscoped preferences are not assigned to accounts and no fabricated profile is restored', () => {
+  const storage = memoryStorage([['nexus-ui-preferences', JSON.stringify({ appearance: 'dusk', profile: { name: 'Old fake' } })]])
+  assert.equal(readSettingsPreferences(USER_A, storage).appearance, 'midnight')
+  assert.equal('profile' in readSettingsPreferences(USER_A, storage), false)
+  assert.equal(storage.values.has('nexus-ui-preferences'), true)
+})
+
+test('corrupted preferences and storage failures fall back safely', () => {
+  const corrupted = memoryStorage([[getSettingsStorageKey(USER_A), '{broken']])
+  assert.equal(readSettingsPreferences(USER_A, corrupted).appearance, 'midnight')
+  const failing = { getItem() { throw new Error('private storage failure') }, setItem() { throw new Error('private storage failure') } }
+  assert.equal(readSettingsPreferences(USER_A, failing).appearance, 'midnight')
+  assert.equal(writeSettingsPreferences(USER_A, {}, failing), false)
+})

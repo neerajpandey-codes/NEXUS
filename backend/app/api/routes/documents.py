@@ -2,9 +2,13 @@
 
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.dependencies import get_current_user
+from app.core.rate_limiting import enforce_user_rate_limit
+from app.core.supabase_auth import VerifiedUser
 from app.schemas.documents import DocumentExtractResponse
 from app.services.pdf_extraction import PDFExtractionError, extract_pdf_text
 
@@ -40,8 +44,17 @@ def _display_filename(filename: str | None) -> str:
 
 
 @router.post("/documents/extract", response_model=DocumentExtractResponse, tags=["documents"])
-async def extract_document(file: UploadFile = File(...)) -> DocumentExtractResponse:
+async def extract_document(
+    file: UploadFile = File(...),
+    current_user: VerifiedUser = Depends(get_current_user),
+) -> DocumentExtractResponse:
     """Extract selectable text from a bounded PDF upload in memory."""
+    enforce_user_rate_limit(
+        endpoint="document_extract",
+        user_id=current_user.user_id,
+        limit=settings.document_extract_rate_limit_requests,
+        window_seconds=settings.document_extract_rate_limit_window_seconds,
+    )
     try:
         filename = _display_filename(file.filename)
         content_type = (file.content_type or "").lower().split(";", 1)[0].strip()
@@ -53,7 +66,8 @@ async def extract_document(file: UploadFile = File(...)) -> DocumentExtractRespo
 
         content = await _read_upload_bounded(file)
         try:
-            extracted_text, page_count = extract_pdf_text(
+            extracted_text, page_count = await run_in_threadpool(
+                extract_pdf_text,
                 content,
                 max_pages=MAX_PDF_PAGES,
                 max_characters=settings.pdf_max_extracted_characters,

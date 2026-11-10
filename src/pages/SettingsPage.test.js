@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import react from '@vitejs/plugin-react'
+import { createServer } from 'vite'
+
+const vite = await createServer({ configFile: false, root: process.cwd(), plugins: [react()], server: { middlewareMode: true, hmr: false }, appType: 'custom' })
+const [{ default: SettingsPage }, { AuthContext, initialAuthState }, { SettingsPreferencesProvider }] = await Promise.all([
+  vite.ssrLoadModule('/src/pages/SettingsPage.jsx'),
+  vite.ssrLoadModule('/src/context/AuthContext.js'),
+  vite.ssrLoadModule('/src/hooks/useSettingsPreferences.js'),
+])
+after(async () => vite.close())
+
+function render(auth) {
+  return renderToStaticMarkup(createElement(AuthContext.Provider, { value: { ...initialAuthState, isLoading: false, ...auth } },
+    createElement(SettingsPreferencesProvider, null, createElement(SettingsPage, { onNavigate: () => {} }))))
+}
+
+test('Settings shows real session account data and accurately labels local notification preferences', () => {
+  const markup = render({
+    isAuthenticated: true,
+    userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    isAnonymous: false,
+    user: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', email: 'real@example.com', app_metadata: { provider: 'google' } },
+  })
+  assert.match(markup, /real@example\.com/)
+  assert.match(markup, /Google account/)
+  assert.match(markup, /Saved notification preferences; delivery is not configured/)
+  assert.match(markup, /NEXUS does not send these notifications/)
+  assert.doesNotMatch(markup, /Alex Morgan|alex\.morgan@nexus\.ai|Save profile|No account service is connected/)
+})
+
+test('Settings account section handles auth loading and missing account data', () => {
+  const loading = renderToStaticMarkup(createElement(AuthContext.Provider, { value: initialAuthState },
+    createElement(SettingsPreferencesProvider, null, createElement(SettingsPage))))
+  assert.match(loading, /Loading your account/)
+  const signedOut = render({})
+  assert.match(signedOut, /Sign in or continue as a guest to view account details/)
+})

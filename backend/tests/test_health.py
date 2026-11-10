@@ -1,12 +1,15 @@
 """Tests for the public health check endpoint."""
 
 import asyncio
+from dataclasses import replace
 
 import httpx
 import pytest
 
+import app.api.routes.health as health_route
 from app.main import app
 from app.core.config import settings
+from app.services.image_history import ImageHistoryStore
 
 
 def test_health_returns_service_status() -> None:
@@ -48,3 +51,145 @@ def test_health_allows_vite_frontend_origins(origin: str) -> None:
     allowed_methods = response.headers["access-control-allow-methods"]
     assert "GET" in allowed_methods
     assert "POST" in allowed_methods
+
+
+def _request_readiness() -> httpx.Response:
+    async def request() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            return await client.get(f"{settings.api_prefix}/ready")
+
+    return asyncio.run(request())
+
+
+def _use_ready_test_storage(monkeypatch, tmp_path) -> None:
+    store = ImageHistoryStore(tmp_path / "nexus-data")
+    store.initialize()
+    monkeypatch.setattr(health_route, "image_history_store", store)
+    app.state.local_initialization_complete = True
+
+
+def test_readiness_succeeds_after_local_initialization_and_storage_is_writable(monkeypatch, tmp_path) -> None:
+    _use_ready_test_storage(monkeypatch, tmp_path)
+    monkeypatch.setattr(health_route, "settings", replace(settings, environment="development"))
+
+    response = _request_readiness()
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready"}
+
+
+def test_readiness_fails_safely_before_application_initialization(monkeypatch, tmp_path) -> None:
+    _use_ready_test_storage(monkeypatch, tmp_path)
+    app.state.local_initialization_complete = False
+
+    response = _request_readiness()
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "NEXUS is not ready to serve requests."}
+    assert str(tmp_path) not in response.text
+
+
+def test_readiness_fails_safely_when_storage_is_not_writable(monkeypatch, tmp_path) -> None:
+    _use_ready_test_storage(monkeypatch, tmp_path)
+    monkeypatch.setattr(health_route, "_directory_is_writable", lambda _directory: False)
+
+    response = _request_readiness()
+
+    assert response.status_code == 503
+    assert str(tmp_path) not in response.text
+
+
+def test_production_readiness_requires_valid_local_configuration(monkeypatch, tmp_path) -> None:
+    _use_ready_test_storage(monkeypatch, tmp_path)
+    valid_production = replace(
+        settings,
+        environment="production",
+        cors_origins=("https://app.example.com",),
+        supabase_url="https://project.example.com",
+        supabase_publishable_key="test-publishable-value",
+        gemini_api_key="test-gemini-value",
+        gemini_model="configured-chat-model",
+        tavily_api_key=None,
+        image_provider="ovhcloud",
+        gemini_image_model="",
+    )
+    monkeypatch.setattr(health_route, "settings", valid_production)
+    assert _request_readiness().status_code == 200
+
+    missing_auth = replace(valid_production, supabase_url=None)
+    monkeypatch.setattr(health_route, "settings", missing_auth)
+    response = _request_readiness()
+    assert response.status_code == 503
+    assert response.json() == {"detail": "NEXUS is not ready to serve requests."}
+    assert "test-publishable-value" not in response.text
+
+    invalid_auth_url = replace(valid_production, supabase_url="http://supabase.example.com")
+    monkeypatch.setattr(health_route, "settings", invalid_auth_url)
+    assert _request_readiness().status_code == 503
+
+
+def test_production_readiness_requires_mandatory_gemini_credentials(monkeypatch, tmp_path) -> None:
+    _use_ready_test_storage(monkeypatch, tmp_path)
+    invalid = replace(
+        settings,
+        environment="production",
+        cors_origins=("https://app.example.com",),
+        supabase_url="https://project.example.com",
+        supabase_publishable_key="publishable-test-value",
+        gemini_api_key=None,
+        gemini_model="configured-chat-model",
+        image_provider="ovhcloud",
+    )
+    monkeypatch.setattr(health_route, "settings", invalid)
+
+    response = _request_readiness()
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "NEXUS is not ready to serve requests."}
+
+
+def test_selected_gemini_image_provider_requires_its_model_but_inactive_provider_does_not(monkeypatch, tmp_path) -> None:
+    _use_ready_test_storage(monkeypatch, tmp_path)
+    common = replace(
+        settings,
+        environment="production",
+        cors_origins=("https://app.example.com",),
+        supabase_url="https://project.example.com",
+        supabase_publishable_key="publishable-test-value",
+        gemini_api_key="gemini-test-value",
+        gemini_model="configured-chat-model",
+        tavily_api_key=None,
+    )
+
+    monkeypatch.setattr(
+        health_route,
+        "settings",
+        replace(common, image_provider="ovhcloud", gemini_image_model=""),
+    )
+    assert _request_readiness().status_code == 200
+
+    monkeypatch.setattr(
+        health_route,
+        "settings",
+        replace(common, image_provider="google_gemini", gemini_image_model=""),
+    )
+    assert _request_readiness().status_code == 503
+
+    monkeypatch.setattr(
+        health_route,
+        "settings",
+        replace(common, image_provider="google_gemini", gemini_image_model="configured-image-model"),
+    )
+    assert _request_readiness().status_code == 200
+
+
+def test_readiness_does_not_change_liveness_semantics() -> None:
+    async def request() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            return await client.get(f"{settings.api_prefix}/health")
+
+    response = asyncio.run(request())
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"

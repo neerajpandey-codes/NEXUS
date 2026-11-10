@@ -1,10 +1,13 @@
 import { motion } from 'framer-motion'
 import { AlertCircle, Check, Command, Copy, Sparkles } from 'lucide-react'
 import { useState } from 'react'
+import { normalizeSources } from '../../lib/sources.js'
+import ChatMarkdown from './ChatMarkdown.jsx'
 
 export default function ChatMessage({ message }) {
   const [copied, setCopied] = useState(false)
   const isAssistant = message.role === 'assistant'
+  const sources = isAssistant ? normalizeSources(message.sources) : []
 
   const copyMessage = async () => {
     try {
@@ -25,10 +28,16 @@ export default function ChatMessage({ message }) {
         <div className={`mb-1.5 flex items-center gap-2 text-[10px] ${isAssistant ? 'text-nexus-cyan/80' : 'justify-end text-slate-500'}`}>
           <span>{isAssistant ? 'NEXUS' : 'You'}</span><span className="text-slate-700">{message.time ?? 'Now'}</span>
         </div>
-        <div className={`inline-block whitespace-pre-wrap rounded-2xl px-4 py-3 text-left text-[12px] leading-6 sm:text-[13px] ${isAssistant ? message.isError ? 'rounded-tl-sm border border-rose-400/20 bg-rose-400/[0.06] text-rose-200 shadow-[0_8px_28px_rgba(0,0,0,.12)]' : 'rounded-tl-sm border border-white/[0.07] bg-white/[0.045] text-slate-300 shadow-[0_8px_28px_rgba(0,0,0,.12)]' : 'rounded-tr-sm border border-nexus-purple/20 bg-gradient-to-br from-nexus-purple/20 to-indigo-500/10 text-slate-100'}`}>
-          {isAssistant && (message.isError ? <AlertCircle size={13} className="mb-2 text-rose-300" /> : <Sparkles size={13} className="mb-2 text-nexus-cyan/80" />)}
-          {message.content}
+        <div className={`inline-block rounded-2xl px-4 py-3 text-left text-[12px] leading-6 sm:text-[13px] ${isAssistant ? message.isError ? 'rounded-tl-sm border border-rose-400/20 bg-rose-400/[0.06] text-rose-200 shadow-[0_8px_28px_rgba(0,0,0,.12)]' : 'rounded-tl-sm border border-white/[0.07] bg-white/[0.045] text-slate-300 shadow-[0_8px_28px_rgba(0,0,0,.12)]' : 'whitespace-pre-wrap rounded-tr-sm border border-nexus-purple/20 bg-gradient-to-br from-nexus-purple/20 to-indigo-500/10 text-slate-100'}`}>
+          {isAssistant && (message.isError ? <AlertCircle aria-hidden="true" size={13} className="mb-2 text-rose-300" /> : <Sparkles aria-hidden="true" size={13} className="mb-2 text-nexus-cyan/80" />)}
+          {isAssistant ? <ChatMarkdown content={message.content} /> : message.content}
         </div>
+        {sources.length > 0 && <section aria-label="Sources" className="mt-3 rounded-xl border border-white/[0.06] bg-black/10 p-3">
+          <h3 className="mb-2 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-500">Sources</h3>
+          <ul className="space-y-1.5">{sources.map((source) => <li key={source.url}>
+            <a href={source.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="block truncate text-[10px] text-nexus-cyan/80 underline decoration-nexus-cyan/20 underline-offset-2 hover:text-nexus-cyan" title={source.url}>{source.title}</a>
+          </li>)}</ul>
+        </section>}
         {isAssistant && <button type="button" onClick={copyMessage} aria-label={copied ? 'Copied response' : 'Copy response'} className="mt-1.5 flex items-center gap-1 rounded px-1.5 py-1 text-[9px] text-slate-600 opacity-100 transition hover:text-slate-300 sm:opacity-0 sm:group-hover:opacity-100">{copied ? <Check size={11} /> : <Copy size={11} />}{copied ? 'Copied' : 'Copy'}</button>}
       </div>
     </motion.article>

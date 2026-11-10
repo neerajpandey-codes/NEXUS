@@ -8,12 +8,28 @@ from unittest.mock import MagicMock, Mock
 import httpx
 import pytest
 from pydantic import ValidationError
+from uuid import UUID
 
 from app.api.routes import chat as chat_route
 from app.core.config import settings
+from app.core.dependencies import get_current_user
 from app.main import app
 from app.schemas.chat import ChatHistoryTurn, ChatRequest
+from app.core.supabase_auth import VerifiedUser
 from app.services import gemini_chat
+
+
+@pytest.fixture(autouse=True)
+def authenticated_chat_requests():
+    previous = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides[get_current_user] = lambda: VerifiedUser(
+        user_id=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), is_anonymous=True
+    )
+    yield
+    if previous is None:
+        app.dependency_overrides.pop(get_current_user, None)
+    else:
+        app.dependency_overrides[get_current_user] = previous
 
 
 def post_chat(payload: object) -> httpx.Response:
@@ -25,6 +41,47 @@ def post_chat(payload: object) -> httpx.Response:
     return asyncio.run(send_request())
 
 
+def get_configured_model(*, authenticated: bool = True) -> httpx.Response:
+    async def send_request() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            if authenticated:
+                return await client.get(f"{settings.api_prefix}/models/current")
+            return await client.get(f"{settings.api_prefix}/models/current")
+
+    return asyncio.run(send_request())
+
+
+def test_current_model_endpoint_returns_only_server_configured_chat_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    configured = replace(settings, gemini_model="configured-test-model", gemini_api_key="secret-must-not-appear")
+    monkeypatch.setattr(chat_route, "settings", configured)
+
+    response = get_configured_model()
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "provider": "Google Gemini",
+        "model_id": "configured-test-model",
+        "configuration_status": "configured",
+    }
+    assert "secret-must-not-appear" not in response.text
+
+
+def test_current_model_endpoint_requires_verified_authentication(monkeypatch: pytest.MonkeyPatch) -> None:
+    configured = replace(settings, gemini_model="configured-test-model")
+    monkeypatch.setattr(chat_route, "settings", configured)
+    previous = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides.pop(get_current_user, None)
+    try:
+        response = get_configured_model(authenticated=False)
+    finally:
+        if previous is not None:
+            app.dependency_overrides[get_current_user] = previous
+
+    assert response.status_code == 401
+    assert "configured-test-model" not in response.text
+
+
 def test_chat_returns_mocked_provider_response(monkeypatch: pytest.MonkeyPatch) -> None:
     configured = replace(settings, gemini_api_key="test-key", gemini_model="test-model")
     generate = Mock(return_value="A mocked answer.")
@@ -34,7 +91,7 @@ def test_chat_returns_mocked_provider_response(monkeypatch: pytest.MonkeyPatch) 
     response = post_chat({"message": "Hello", "history": []})
 
     assert response.status_code == 200
-    assert response.json() == {"response": "A mocked answer."}
+    assert response.json() == {"response": "A mocked answer.", "sources": []}
     generate.assert_called_once_with(
         "Hello",
         history=[],
@@ -56,6 +113,11 @@ def test_chat_rejects_blank_message_before_provider_call(monkeypatch: pytest.Mon
 
     assert response.status_code == 422
     generate.assert_not_called()
+
+
+def test_chat_request_rejects_client_supplied_model_id() -> None:
+    with pytest.raises(ValidationError):
+        ChatRequest.model_validate({"message": "Hello", "model": "client-selected-model"})
 
 
 def test_chat_reports_missing_server_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,12 +225,43 @@ def test_sdk_adapter_uses_configured_model_and_timeout(monkeypatch: pytest.Monke
     assert client_factory.call_args.kwargs["api_key"] == "test-key"
     assert client_factory.call_args.kwargs["http_options"].timeout == 12000
     assert client_factory.call_args.kwargs["http_options"].retry_options.attempts == 1
-    client.models.generate_content.assert_called_once_with(
-        model="test-model",
-        contents=[gemini_chat.types.Content(
-            role="user", parts=[gemini_chat.types.Part(text="Hello")]
-        )],
+    call = client.models.generate_content.call_args.kwargs
+    assert call["model"] == "test-model"
+    assert call["contents"] == [gemini_chat.types.Content(
+        role="user", parts=[gemini_chat.types.Part(text="Hello")]
+    )]
+    assert gemini_chat.ASSISTANT_IDENTITY_SYSTEM_INSTRUCTION in (
+        call["config"].system_instruction
     )
+
+
+@pytest.mark.parametrize(
+    ("message", "mocked_reply"),
+    [
+        ("Hi!", "Hi! I’m NEXUS, an AI assistant. How can I help?"),
+        ("Who are you?", "I’m NEXUS, an AI assistant."),
+    ],
+)
+def test_normal_chat_includes_nexus_identity_instruction(
+    monkeypatch: pytest.MonkeyPatch, message: str, mocked_reply: str,
+) -> None:
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.models.generate_content.return_value = SimpleNamespace(text=mocked_reply)
+    monkeypatch.setattr(gemini_chat.genai, "Client", Mock(return_value=client))
+
+    reply = gemini_chat.generate_gemini_reply(
+        message, api_key="test-key", model="test-model", timeout_seconds=10,
+    )
+
+    assert reply == mocked_reply
+    assert not any(
+        provider in reply.casefold() for provider in ("gemini", "google ai", "google")
+    )
+    config = client.models.generate_content.call_args.kwargs["config"]
+    assert "Always identify yourself as NEXUS" in config.system_instruction
+    assert "never introduce yourself as Gemini, Google AI, Google" in config.system_instruction
+    assert "Do not claim access to files or features" in config.system_instruction
 
 
 def test_sdk_adapter_preserves_history_order_and_maps_roles(monkeypatch: pytest.MonkeyPatch) -> None:

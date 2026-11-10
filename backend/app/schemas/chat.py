@@ -2,6 +2,7 @@
 
 from typing import Literal
 from uuid import UUID
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -44,6 +45,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     history: list[ChatHistoryTurn] = Field(default_factory=list, max_length=20)
     document_context: list[DocumentContext] = Field(default_factory=list, max_length=3)
+    web_search: bool = False
 
     @model_validator(mode="after")
     def validate_total_document_context(self) -> "ChatRequest":
@@ -57,7 +59,39 @@ class ChatRequest(BaseModel):
         return self
 
 
+class ChatSource(BaseModel):
+    """A validated web citation returned by Gemini grounding metadata."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    title: str = Field(min_length=1, max_length=300)
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def validate_web_url(cls, value: str) -> str:
+        if any(ord(character) <= 32 or ord(character) == 127 for character in value):
+            raise ValueError("Citation URL must not contain whitespace or control characters.")
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Citation URL must be a valid HTTP or HTTPS address.")
+        try:
+            parsed.port
+        except ValueError as error:
+            raise ValueError("Citation URL must contain a valid port.") from error
+        return value
+
+
 class ChatResponse(BaseModel):
-    """Text returned by the configured Gemini model."""
+    """Text returned by Gemini and citations when grounding was enabled."""
 
     response: str
+    sources: list[ChatSource] = Field(default_factory=list, max_length=10)
+
+
+class ConfiguredChatModelResponse(BaseModel):
+    """Safe, read-only identity of the chat model configured on this server."""
+
+    provider: str
+    model_id: str
+    configuration_status: str = "configured"

@@ -2,6 +2,8 @@
 
 import asyncio
 from io import BytesIO
+import threading
+from uuid import UUID
 
 import httpx
 import pytest
@@ -9,7 +11,22 @@ from pypdf import PdfWriter
 
 from app.api.routes import documents as documents_route
 from app.core.config import settings
+from app.core.dependencies import get_current_user
 from app.main import app
+from app.core.supabase_auth import VerifiedUser
+
+
+@pytest.fixture(autouse=True)
+def authenticated_document_requests():
+    previous = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides[get_current_user] = lambda: VerifiedUser(
+        user_id=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), is_anonymous=True
+    )
+    yield
+    if previous is None:
+        app.dependency_overrides.pop(get_current_user, None)
+    else:
+        app.dependency_overrides[get_current_user] = previous
 
 
 def _text_pdf(text: str = "Hello from this PDF.") -> bytes:
@@ -76,6 +93,25 @@ def test_extracts_text_from_valid_pdf() -> None:
     assert result["page_count"] == 1
     assert result["extracted_text"] == "Hello from this PDF."
     assert result["character_count"] == len(result["extracted_text"])
+
+
+def test_pdf_extraction_runs_outside_the_async_event_loop_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event_loop_thread_id = threading.get_ident()
+    extraction_thread_ids: list[int] = []
+
+    def extract_in_worker(*args, **kwargs):
+        extraction_thread_ids.append(threading.get_ident())
+        return "Extracted in worker", 1
+
+    monkeypatch.setattr(documents_route, "extract_pdf_text", extract_in_worker)
+    response = _post_document(_text_pdf())
+
+    assert response.status_code == 200
+    assert response.json()["extracted_text"] == "Extracted in worker"
+    assert extraction_thread_ids
+    assert extraction_thread_ids[0] != event_loop_thread_id
 
 
 def test_rejects_invalid_pdf_signature() -> None:

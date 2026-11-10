@@ -8,7 +8,10 @@ import ChatTypingIndicator from './TypingIndicator.jsx'
 import ChatComposer from './ChatComposer.jsx'
 import ChatEmptyState from './ChatEmptyState.jsx'
 import useSettingsPreferences from '../../hooks/useSettingsPreferences.js'
+import { useAuth } from '../../context/AuthContext.js'
+import { dispatchDashboardPrompt } from '../../lib/dashboardWorkspace.js'
 import { sendChatMessage, uploadPdf } from '../../lib/api.js'
+import { useModalFocus } from '../../hooks/useModalFocus.js'
 import {
   deleteConversationDocuments,
   deleteStoredDocument,
@@ -28,29 +31,59 @@ import {
   saveChatState,
 } from '../../lib/chatStorage.js'
 
-export default function ChatPage() {
+function ChatSessionGate({ children, loading = false }) {
+  return (
+    <section role="status" className="flex min-h-[360px] w-full items-center justify-center rounded-2xl border border-white/[0.07] bg-[#0a0c18]/75 px-6 text-center text-sm text-slate-400 shadow-glass backdrop-blur-xl">
+      {loading ? 'Restoring your NEXUS session…' : children}
+    </section>
+  )
+}
+
+export default function ChatPage({ launchRequest = null, onLaunchConsumed }) {
+  const { isLoading, isAuthenticated, userId } = useAuth()
+  if (isLoading) return <ChatSessionGate loading />
+  if (!isAuthenticated || !userId) {
+    return <ChatSessionGate>Sign in or continue as a guest to access your private chat history and PDFs.</ChatSessionGate>
+  }
+  return <AuthenticatedChatPage key={userId} userId={userId} launchRequest={launchRequest} onLaunchConsumed={onLaunchConsumed} />
+}
+
+function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
   const [preferences] = useSettingsPreferences()
+  const [launchNotice, setLaunchNotice] = useState('')
+  const matchingLaunchRequest = launchRequest?.ownerUserId === userId ? launchRequest : null
   const initialChatStateRef = useRef(null)
   if (initialChatStateRef.current === null) {
-    const saved = loadChatState()
-    initialChatStateRef.current = saved
-      ? { ...saved, restored: true }
-      : { conversations: initialConversations, activeId: initialConversations[0]?.id ?? null, restored: false }
+    const saved = loadChatState(userId)
+    if ((launchRequest && !matchingLaunchRequest) || matchingLaunchRequest?.prompt && !saved) {
+      const conversation = createConversation()
+      initialChatStateRef.current = { conversations: [conversation], activeId: conversation.id, restored: false }
+    } else if (saved) {
+      const requestedId = saved.conversations.some((conversation) => conversation.id === matchingLaunchRequest?.conversationId)
+        ? matchingLaunchRequest.conversationId
+        : saved.activeId
+      initialChatStateRef.current = { ...saved, activeId: requestedId, restored: true }
+    } else {
+      initialChatStateRef.current = { conversations: initialConversations, activeId: initialConversations[0]?.id ?? null, restored: false }
+    }
   }
   const [conversations, setConversations] = useState(initialChatStateRef.current.conversations)
   const [activeId, setActiveId] = useState(initialChatStateRef.current.activeId)
   const [typingId, setTypingId] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const historyDialogRef = useModalFocus({ active: historyOpen, onEscape: () => setHistoryOpen(false) })
   const [uploadProgress, setUploadProgress] = useState(null)
   const [uploadError, setUploadError] = useState('')
   const requestControllerRef = useRef(null)
   const pendingUploadsRef = useRef(new Map())
+  const handledLaunchRef = useRef(null)
   const messageEndRef = useRef(null)
   const persistenceEnabledRef = useRef(initialChatStateRef.current.restored)
   const firstConversationsRef = useRef(conversations)
   const firstActiveIdRef = useRef(activeId)
   const activeConversation = conversations.find((conversation) => conversation.id === activeId)
   const messages = activeConversation?.messages ?? []
+  const webSearchEnabled = activeConversation?.webSearchEnabled === true
   const isTyping = typingId === activeId
 
   useEffect(() => () => {
@@ -60,7 +93,7 @@ export default function ChatPage() {
   }, [])
   useEffect(() => {
     if (conversations === firstConversationsRef.current && activeId === firstActiveIdRef.current) return
-    if (persistenceEnabledRef.current) saveChatState(conversations, activeId)
+    if (persistenceEnabledRef.current) saveChatState(userId, conversations, activeId)
   }, [conversations, activeId])
   useEffect(() => {
     let cancelled = false
@@ -69,7 +102,7 @@ export default function ChatPage() {
 
     Promise.all(conversationsWithDocuments.map(async (conversation) => [
       conversation.id,
-      await loadConversationDocuments(conversation.id),
+      await loadConversationDocuments(userId, conversation.id),
     ])).then((entries) => {
       if (cancelled) return
       const storedByConversation = new Map(entries)
@@ -154,7 +187,7 @@ export default function ChatPage() {
     if (pendingUpload?.promise) await Promise.allSettled([pendingUpload.promise])
     if (conversation.documents?.length || pendingUpload) {
       try {
-        await deleteConversationDocuments(conversationId)
+        await deleteConversationDocuments(userId, conversationId)
       } catch (error) {
         setUploadError(error.message || 'Saved PDF data could not be deleted. Please try again.')
         return
@@ -205,9 +238,9 @@ export default function ChatPage() {
           extractedText: result.extracted_text,
           unavailable: false,
         }
-        await saveExtractedDocument(conversationId, document)
+        await saveExtractedDocument(userId, conversationId, document)
         if (controller.signal.aborted) {
-          await deleteStoredDocument(conversationId, document.documentId)
+          await deleteStoredDocument(userId, conversationId, document.documentId)
           return
         }
         persistenceEnabledRef.current = true
@@ -231,12 +264,20 @@ export default function ChatPage() {
     const conversationId = activeId
     if (!conversationId) return
     try {
-      await deleteStoredDocument(conversationId, document.documentId)
+      await deleteStoredDocument(userId, conversationId, document.documentId)
       setConversations((current) => removeDocumentFromConversation(current, conversationId, document.documentId))
       setUploadError('')
     } catch (error) {
       setUploadError(error.message || 'This PDF could not be removed from browser storage.')
     }
+  }
+
+  const toggleWebSearch = (enabled) => {
+    if (!activeId) return
+    persistenceEnabledRef.current = true
+    setConversations((current) => current.map((conversation) => conversation.id === activeId
+      ? { ...conversation, webSearchEnabled: enabled }
+      : conversation))
   }
 
   const sendMessage = async (content) => {
@@ -262,6 +303,7 @@ export default function ChatPage() {
     setTypingId(conversationId)
     try {
       const documentContext = await getConversationDocumentContext(
+        userId,
         conversationId,
         activeConversation.documents ?? [],
       )
@@ -269,13 +311,16 @@ export default function ChatPage() {
       const reply = await sendChatMessage(content, {
         history,
         documentContext,
+        webSearch: webSearchEnabled,
         signal: controller.signal,
       })
       if (requestControllerRef.current !== controller || controller.signal.aborted) return
       const assistantMessage = {
         id: `message-${Date.now()}-assistant`,
         role: 'assistant',
-        content: reply,
+        content: reply.response,
+        sources: reply.sources,
+        webSearch: webSearchEnabled,
         time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
       }
       setConversations((current) => appendConversationMessage(current, conversationId, assistantMessage))
@@ -297,6 +342,24 @@ export default function ChatPage() {
     }
   }
 
+  useEffect(() => {
+    if (!launchRequest?.id || handledLaunchRef.current === launchRequest.id) return
+    handledLaunchRef.current = launchRequest.id
+    if (launchRequest.ownerUserId !== userId) {
+      setLaunchNotice('The active account changed, so the Dashboard prompt was not sent. Please submit it again.')
+      onLaunchConsumed?.(launchRequest.id)
+      return
+    }
+    if (launchRequest.conversationId && !conversations.some((conversation) => conversation.id === launchRequest.conversationId)) {
+      setLaunchNotice('That saved conversation is no longer available in this account.')
+      onLaunchConsumed?.(launchRequest.id)
+      return
+    }
+    if (!activeConversation) return
+    if (launchRequest.prompt) dispatchDashboardPrompt(launchRequest, sendMessage)
+    onLaunchConsumed?.(launchRequest.id)
+  }, [launchRequest?.id, activeConversation?.id])
+
   return (
     <section className="relative flex h-[calc(100dvh-205px)] min-h-[360px] w-full min-w-0 gap-3 overflow-hidden sm:gap-4 md:h-[calc(100dvh-145px)] md:min-h-[420px]">
       <div className="hidden w-[260px] shrink-0 lg:block">
@@ -312,6 +375,8 @@ export default function ChatPage() {
           </div>
           <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/10 bg-emerald-400/[0.04] px-2 py-1 text-[9px] text-emerald-300/80 sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Ready</span>
         </header>
+
+        {launchNotice && <p role="alert" className="border-b border-amber-300/10 bg-amber-300/[0.035] px-4 py-2 text-center text-xs text-amber-200/80">{launchNotice}</p>}
 
         <div className="min-h-0 flex-1 overflow-y-auto px-3 sm:px-5">
           <AnimatePresence mode="wait" initial={false}>
@@ -330,14 +395,14 @@ export default function ChatPage() {
         </div>
 
         <div className="shrink-0 border-t border-white/[0.05] bg-[#090b17]/70 px-3 pb-3 pt-3 sm:px-5 sm:pb-4">
-          <div className="mx-auto w-full max-w-3xl"><ChatComposer onSend={sendMessage} disabled={typingId !== null || !activeConversation} uploading={Boolean(uploadProgress)} enterToSend={preferences.general.enterToSend} documents={activeConversation?.documents ?? []} uploadProgress={uploadProgress?.conversationId === activeId ? uploadProgress : null} uploadError={uploadError} onUpload={uploadDocument} onRemoveDocument={removeDocument} /><p className="mt-2 text-center text-[9px] text-slate-700">Gemini responses may not always be accurate.</p></div>
+          <div className="mx-auto w-full max-w-3xl"><ChatComposer onSend={sendMessage} disabled={typingId !== null || !activeConversation} uploading={Boolean(uploadProgress)} enterToSend={preferences.general.enterToSend} documents={activeConversation?.documents ?? []} uploadProgress={uploadProgress?.conversationId === activeId ? uploadProgress : null} uploadError={uploadError} onUpload={uploadDocument} onRemoveDocument={removeDocument} webSearchEnabled={webSearchEnabled} onToggleWebSearch={toggleWebSearch} /><p className="mt-2 text-center text-[9px] text-slate-700">Gemini responses may not always be accurate.</p></div>
         </div>
       </div>
 
       <AnimatePresence>
         {historyOpen && <>
-          <motion.button type="button" aria-label="Close chat history" onClick={() => setHistoryOpen(false)} className="fixed inset-0 z-40 bg-black/60 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
-          <motion.div role="dialog" aria-modal="true" aria-label="Chat history" initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 left-0 z-50 w-[min(290px,calc(100vw-2rem))] bg-[#080a17] pb-[env(safe-area-inset-bottom)] shadow-2xl lg:hidden">
+          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-0 z-40 bg-black/60 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setHistoryOpen(false)} />
+          <motion.div ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Chat history" tabIndex={-1} initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 left-0 z-50 w-[min(290px,calc(100vw-2rem))] bg-[#080a17] pb-[env(safe-area-inset-bottom)] shadow-2xl lg:hidden">
             <ChatHistoryPanel mobile conversations={conversations} activeId={activeId} onSelect={selectConversation} onNewChat={startNewChat} onClose={() => setHistoryOpen(false)} onRename={renameChat} onDelete={deleteChat} />
           </motion.div>
         </>}

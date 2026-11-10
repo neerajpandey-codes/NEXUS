@@ -1,6 +1,16 @@
 const DATABASE_NAME = 'nexus-chat-documents'
-const DATABASE_VERSION = 1
+const DATABASE_VERSION = 3
 const STORE_NAME = 'documents'
+const OWNER_CONVERSATION_INDEX = 'ownerConversation'
+const OWNER_INDEX = 'ownerUserId'
+const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const requireUserId = (userId) => {
+  if (typeof userId !== 'string' || !USER_ID_PATTERN.test(userId)) {
+    throw new Error('A valid signed-in NEXUS account is required for browser document storage.')
+  }
+  return userId.toLowerCase()
+}
 
 const requestResult = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result)
@@ -27,9 +37,17 @@ const openDatabase = (factory = globalThis.indexedDB) => new Promise((resolve, r
   }
   request.onupgradeneeded = () => {
     const database = request.result
-    if (!database.objectStoreNames.contains(STORE_NAME)) {
-      const store = database.createObjectStore(STORE_NAME, { keyPath: 'key' })
+    const store = database.objectStoreNames.contains(STORE_NAME)
+      ? request.transaction.objectStore(STORE_NAME)
+      : database.createObjectStore(STORE_NAME, { keyPath: 'key' })
+    if (!store.indexNames.contains('conversationId')) {
       store.createIndex('conversationId', 'conversationId', { unique: false })
+    }
+    if (!store.indexNames.contains(OWNER_CONVERSATION_INDEX)) {
+      store.createIndex(OWNER_CONVERSATION_INDEX, ['ownerUserId', 'conversationId'], { unique: false })
+    }
+    if (!store.indexNames.contains(OWNER_INDEX)) {
+      store.createIndex(OWNER_INDEX, 'ownerUserId', { unique: false })
     }
   }
   request.onsuccess = () => {
@@ -40,7 +58,7 @@ const openDatabase = (factory = globalThis.indexedDB) => new Promise((resolve, r
   request.onblocked = () => reject(new Error('Browser document storage is blocked by another tab.'))
 })
 
-const recordKey = (conversationId, documentId) => JSON.stringify([conversationId, documentId])
+const recordKey = (userId, conversationId, documentId) => JSON.stringify([userId, conversationId, documentId])
 
 const withDatabase = async (factory, operation) => {
   const database = await openDatabase(factory)
@@ -53,12 +71,14 @@ const withDatabase = async (factory, operation) => {
   }
 }
 
-export function saveExtractedDocument(conversationId, document, factory = globalThis.indexedDB) {
+export function saveExtractedDocument(userId, conversationId, document, factory = globalThis.indexedDB) {
+  const ownerUserId = requireUserId(userId)
   return withDatabase(factory, async (database) => {
     const transaction = database.transaction(STORE_NAME, 'readwrite')
     const done = transactionComplete(transaction)
     transaction.objectStore(STORE_NAME).put({
-      key: recordKey(conversationId, document.documentId),
+      key: recordKey(ownerUserId, conversationId, document.documentId),
+      ownerUserId,
       conversationId,
       documentId: document.documentId,
       filename: document.filename,
@@ -70,26 +90,45 @@ export function saveExtractedDocument(conversationId, document, factory = global
   })
 }
 
-export function loadConversationDocuments(conversationId, factory = globalThis.indexedDB) {
+export function loadConversationDocuments(userId, conversationId, factory = globalThis.indexedDB) {
+  const ownerUserId = requireUserId(userId)
   return withDatabase(factory, async (database) => {
     const transaction = database.transaction(STORE_NAME, 'readonly')
     const done = transactionComplete(transaction)
-    const request = transaction.objectStore(STORE_NAME).index('conversationId').getAll(conversationId)
+    const request = transaction.objectStore(STORE_NAME).index(OWNER_CONVERSATION_INDEX)
+      .getAll([ownerUserId, conversationId])
     const records = await requestResult(request)
     await done
     return records.filter((record) => (
-      record?.conversationId === conversationId
+      record?.ownerUserId === ownerUserId
+      && record?.conversationId === conversationId
       && typeof record.documentId === 'string'
       && typeof record.extractedText === 'string'
     ))
   })
 }
 
+/** Count only the active user's PDF records without loading extracted text. */
+export function countUserDocuments(userId, factory = globalThis.indexedDB) {
+  const ownerUserId = requireUserId(userId)
+  return withDatabase(factory, async (database) => {
+    const transaction = database.transaction(STORE_NAME, 'readonly')
+    const done = transactionComplete(transaction)
+    const count = await requestResult(
+      transaction.objectStore(STORE_NAME).index(OWNER_INDEX).count(ownerUserId),
+    )
+    await done
+    return count
+  })
+}
+
 export async function getConversationDocumentContext(
+  userId,
   conversationId,
   documentMetadata,
   factory = globalThis.indexedDB,
 ) {
+  const ownerUserId = requireUserId(userId)
   if (!documentMetadata.length) return []
   if (documentMetadata.length > 3) {
     throw new Error('A maximum of three PDFs can be used in one request. Remove a PDF and try again.')
@@ -97,7 +136,7 @@ export async function getConversationDocumentContext(
 
   let storedDocuments
   try {
-    storedDocuments = await loadConversationDocuments(conversationId, factory)
+    storedDocuments = await loadConversationDocuments(ownerUserId, conversationId, factory)
   } catch {
     throw new Error('Could not read this conversation\'s PDFs from browser storage. The message was not sent.')
   }
@@ -115,24 +154,30 @@ export async function getConversationDocumentContext(
   })
 }
 
-export function deleteStoredDocument(conversationId, documentId, factory = globalThis.indexedDB) {
+export function deleteStoredDocument(userId, conversationId, documentId, factory = globalThis.indexedDB) {
+  const ownerUserId = requireUserId(userId)
   return withDatabase(factory, async (database) => {
     const transaction = database.transaction(STORE_NAME, 'readwrite')
     const done = transactionComplete(transaction)
-    transaction.objectStore(STORE_NAME).delete(recordKey(conversationId, documentId))
+    transaction.objectStore(STORE_NAME).delete(recordKey(ownerUserId, conversationId, documentId))
     await done
   })
 }
 
-export function deleteConversationDocuments(conversationId, factory = globalThis.indexedDB) {
+export function deleteConversationDocuments(userId, conversationId, factory = globalThis.indexedDB) {
+  const ownerUserId = requireUserId(userId)
   return withDatabase(factory, async (database) => {
     const transaction = database.transaction(STORE_NAME, 'readwrite')
     const done = transactionComplete(transaction)
     const store = transaction.objectStore(STORE_NAME)
-    const request = store.index('conversationId').getAll(conversationId)
+    const request = store.index(OWNER_CONVERSATION_INDEX).getAll([ownerUserId, conversationId])
     await new Promise((resolve, reject) => {
       request.onsuccess = () => {
-        request.result.forEach((record) => store.delete(record.key))
+        request.result.forEach((record) => {
+          if (record?.ownerUserId === ownerUserId && record?.conversationId === conversationId) {
+            store.delete(record.key)
+          }
+        })
         resolve()
       }
       request.onerror = () => reject(request.error || new Error('Browser document cleanup failed.'))

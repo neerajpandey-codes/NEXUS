@@ -5,6 +5,9 @@
 **/.env
 **/.env.*
 
+# Persistent local image files and SQLite metadata
+backend/data/
+
 # Python
 .venv/
 **/.venv/

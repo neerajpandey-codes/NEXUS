@@ -43,7 +43,7 @@ export default function PromptInput({ onSubmit, disabled }) {
               <Paperclip size={14} /> <span className="hidden sm:inline">Attach</span>
             </button>
             <div className="flex items-center gap-3">
-              <span className="hidden text-[10px] text-slate-600 sm:block">AI responses are simulated</span>
+              <span className="hidden text-[10px] text-slate-600 sm:block">Opens your NEXUS AI Chat</span>
               <button type="submit" disabled={disabled || !prompt.trim()} aria-label="Send prompt" className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-nexus-purple to-indigo-500 text-white shadow-[0_4px_20px_rgba(99,102,241,0.25)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
                 <ArrowUp size={18} strokeWidth={2.2} />
               </button>

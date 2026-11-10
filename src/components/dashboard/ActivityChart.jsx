@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowUpRight, BarChart3 } from 'lucide-react'
 import GlassCard from '../ui/GlassCard.jsx'
-import { activitySeries } from '../../data/dashboardData.js'
+import { demoActivitySeries } from '../../data/dashboardData.js'
 
 const chartWidth = 720
 const chartHeight = 220
@@ -24,7 +24,7 @@ export default function ActivityChart() {
   const reduceMotion = useReducedMotion()
   const [period, setPeriod] = useState('week')
   const [activePoint, setActivePoint] = useState(null)
-  const series = activitySeries[period]
+  const series = demoActivitySeries[period]
   const coordinates = getCoordinates(series.points)
   const line = makeLine(coordinates)
   const area = `${line} L ${chartWidth - insetX} ${chartHeight} L ${insetX} ${chartHeight} Z`
@@ -36,9 +36,10 @@ export default function ActivityChart() {
           <span className="grid h-9 w-9 place-items-center rounded-xl bg-nexus-cyan/10 text-nexus-cyan"><BarChart3 size={17} /></span>
           <div>
             <h3 className="text-sm font-medium text-slate-100">Activity overview</h3>
-            <p className="mt-1 text-[11px] text-slate-500">Prompt volume across your workspace</p>
+            <p className="mt-1 text-[11px] text-slate-500">Illustrative sample values, not account usage</p>
           </div>
         </div>
+        <span className="rounded-full border border-amber-300/15 bg-amber-300/[0.05] px-2 py-1 text-[9px] font-medium uppercase tracking-wide text-amber-200/75">Demo data</span>
         <div className="flex rounded-lg border border-white/[0.06] bg-black/10 p-0.5" role="group" aria-label="Chart time range">
           {['week', 'month'].map((key) => (
             <button key={key} type="button" aria-pressed={period === key} onClick={() => { setPeriod(key); setActivePoint(null) }} className={`relative min-h-10 rounded-md px-3 py-2 text-[10px] capitalize transition-colors ${period === key ? 'text-white' : 'text-slate-500 hover:text-slate-300'}`}>
@@ -61,7 +62,7 @@ export default function ActivityChart() {
             <span className="font-medium text-white">{series.points[activePoint] * 14}</span><span className="ml-1.5 text-slate-500">{series.labels[activePoint]}</span>
           </div>
         )}
-        <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} className="h-[175px] w-full overflow-visible sm:h-[210px]" role="img" aria-label={`${series.label} activity chart`}>
+        <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} className="h-[175px] w-full overflow-visible sm:h-[210px]" role="img" aria-label={`${series.label} illustrative demo activity chart, not user statistics`}>
           <defs>
             <linearGradient id="activity-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#22D3EE" stopOpacity=".2" /><stop offset="100%" stopColor="#8B5CF6" stopOpacity="0" /></linearGradient>
             <linearGradient id="activity-line" x1="0" x2="1"><stop offset="0%" stopColor="#8B5CF6" /><stop offset="100%" stopColor="#22D3EE" /></linearGradient>
