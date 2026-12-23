@@ -1,4 +1,5 @@
 import { settingsDefaults } from '../data/phase7Data.js'
+import { normalizeReminderLeadMinutes } from './taskReminders.js'
 
 export const SETTINGS_STORAGE_PREFIX = 'nexus-ui-preferences'
 const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -22,6 +23,10 @@ export function normalizeSettingsPreferences(saved) {
       product: typeof saved.notifications?.product === 'boolean' ? saved.notifications.product : settingsDefaults.notifications.product,
       activity: typeof saved.notifications?.activity === 'boolean' ? saved.notifications.activity : settingsDefaults.notifications.activity,
       tips: typeof saved.notifications?.tips === 'boolean' ? saved.notifications.tips : settingsDefaults.notifications.tips,
+    },
+    reminders: {
+      enabled: typeof saved.reminders?.enabled === 'boolean' ? saved.reminders.enabled : settingsDefaults.reminders.enabled,
+      leadMinutes: normalizeReminderLeadMinutes(saved.reminders?.leadMinutes),
     },
     general: {
       compact: typeof saved.general?.compact === 'boolean' ? saved.general.compact : settingsDefaults.general.compact,

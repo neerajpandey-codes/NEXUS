@@ -211,6 +211,12 @@ class Settings:
         os.getenv("NEXUS_IMAGE_STORAGE_DIR", "").strip()
         or str(Path(__file__).resolve().parents[2] / "data")
     ).expanduser().resolve()
+    # Built frontend (Vite dist) served by FastAPI in single-service staging.
+    # Absent in local dev, where Vite serves the frontend separately.
+    frontend_dist_dir: Path = Path(
+        os.getenv("NEXUS_FRONTEND_DIST_DIR", "").strip()
+        or str(Path(__file__).resolve().parents[3] / "dist")
+    ).expanduser().resolve()
 
 
 settings = Settings()

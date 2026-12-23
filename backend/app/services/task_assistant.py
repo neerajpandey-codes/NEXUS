@@ -53,6 +53,12 @@ _TASK_EDIT_INTENT_PATTERNS = (
     ),
 )
 
+_TASK_AGENDA_PATTERNS = (
+    re.compile(r"^\s*(?:please\s+)?(?:what(?:'s| is)\s+(?:due|on\s+my\s+(?:agenda|schedule|plate))\b.*|what\s+do\s+i\s+have\s+(?:today|tomorrow|coming\s+up)\b.*)", re.I),
+    re.compile(r"^\s*(?:please\s+)?(?:show|list|tell\s+me)\s+(?:me\s+)?(?:my\s+)?(?:upcoming\s+tasks?|tasks?\s+(?:due\s+)?(?:today|tomorrow)|agenda|schedule\s+for\s+today)\b.*", re.I),
+    re.compile(r"^\s*(?:please\s+)?(?:my\s+)?(?:agenda|schedule)\s+(?:for\s+)?(?:today|tomorrow)\s*[?.!]*\s*$", re.I),
+)
+
 TASK_EDIT_MAX_CANDIDATES = 8
 TASK_EDIT_MAX_DESCRIPTION_CHARS = 240
 TASK_EDIT_CONTEXT_MAX_CHARS = 6_000
@@ -180,6 +186,70 @@ def pending_task_delete_request(history) -> str | None:
     ):
         return None
     return original_request.content
+
+
+def task_agenda_scope(message: str) -> str | None:
+    """Return 'today'/'upcoming' for read-only agenda questions, else None.
+
+    Deterministic and read-only: the answer is built from the authenticated
+    user's real tasks, never from model generation.
+    """
+    if not any(pattern.search(message) for pattern in _TASK_AGENDA_PATTERNS):
+        return None
+    lowered = message.lower()
+    if "upcoming" in lowered or "coming up" in lowered or "tomorrow" in lowered:
+        return "upcoming"
+    return "today"
+
+
+def _agenda_due(task: dict) -> datetime | None:
+    raw = task.get("due_at")
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=utc_timezone.utc)
+
+
+def build_task_agenda_response(tasks: list[dict], *, timezone_name: str, now: datetime, scope: str) -> str:
+    zone = resolve_user_timezone(timezone_name)
+    local_now = now.astimezone(zone)
+    open_tasks = []
+    for task in tasks:
+        if str(task.get("status") or "") == "completed":
+            continue
+        due = _agenda_due(task)
+        if due is not None:
+            open_tasks.append((due, task))
+    open_tasks.sort(key=lambda item: item[0])
+
+    def line(due: datetime, task: dict) -> str:
+        local_due = due.astimezone(zone)
+        return f"- {task['title']} — {local_due.strftime('%a %d %b, %I:%M %p').replace(' 0', ' ')}"
+
+    overdue = [(due, task) for due, task in open_tasks if due < local_now and due.astimezone(zone).date() < local_now.date()]
+    if scope == "upcoming":
+        upcoming = [(due, task) for due, task in open_tasks if due >= local_now][:10]
+        if not upcoming and not overdue:
+            return "You have no upcoming scheduled tasks. Add one in My Tasks or ask me to create a task."
+        parts = []
+        if overdue:
+            parts.append("Overdue:\n" + "\n".join(line(due, task) for due, task in overdue[:5]))
+        if upcoming:
+            parts.append("Upcoming:\n" + "\n".join(line(due, task) for due, task in upcoming))
+        return "\n\n".join(parts)
+
+    today = [(due, task) for due, task in open_tasks if due.astimezone(zone).date() == local_now.date()]
+    if not today and not overdue:
+        return "Nothing is due today. Enjoy the clear schedule — or ask me to add a task."
+    parts = []
+    if overdue:
+        parts.append("Overdue:\n" + "\n".join(line(due, task) for due, task in overdue[:5]))
+    if today:
+        parts.append("Due today:\n" + "\n".join(line(due, task) for due, task in today))
+    return "\n\n".join(parts)
 
 
 def _task_edit_reference_tokens(value: str) -> set[str]:

@@ -1,9 +1,12 @@
 """FastAPI application entry point."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes.health import router as health_router
 from app.api.routes.chat import router as chat_router
@@ -73,3 +76,37 @@ app.include_router(owner_router, prefix=settings.api_prefix)
 app.include_router(tasks_router, prefix=settings.api_prefix)
 app.include_router(documents_router, prefix=settings.api_prefix)
 app.include_router(images_router, prefix=settings.api_prefix)
+
+
+def mount_frontend(application: FastAPI, dist_dir: Path) -> bool:
+    """Serve the built frontend from the same origin when dist exists.
+
+    Single-service staging only: in local dev there is no dist next to the
+    backend and Vite serves the frontend, so this is a no-op. API routes are
+    registered first and the SPA fallback never swallows API paths.
+    """
+    index_file = dist_dir / "index.html"
+    if not index_file.is_file():
+        return False
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        application.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
+    api_prefix = settings.api_prefix.strip("/")
+
+    @application.get("/", include_in_schema=False)
+    def serve_frontend_index() -> FileResponse:
+        return FileResponse(index_file)
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend_spa(full_path: str) -> FileResponse:
+        if full_path == api_prefix or full_path.startswith(f"{api_prefix}/"):
+            raise HTTPException(status_code=404, detail="Not found.")
+        candidate = (dist_dir / full_path).resolve()
+        if candidate.is_file() and dist_dir.resolve() in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(index_file)
+
+    return True
+
+
+mount_frontend(app, settings.frontend_dist_dir)

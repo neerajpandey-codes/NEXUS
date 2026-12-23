@@ -16,8 +16,10 @@ test('API configuration keeps the development localhost fallback only in develop
   assert.deepEqual(resolveApiConfiguration({ mode: 'development' }), {
     baseUrl: 'http://127.0.0.1:8000', error: null,
   })
-  assert.deepEqual(resolveApiConfiguration({ mode: 'production' }), { baseUrl: '', error: 'missing' })
-  assert.throws(() => assertApiConfigured({ error: 'missing' }), ApiConfigurationError)
+  // Empty production value = same-origin deployment (frontend + API together).
+  assert.deepEqual(resolveApiConfiguration({ mode: 'production' }), { baseUrl: '', error: null })
+  assert.deepEqual(resolveApiConfiguration({ value: '  ', mode: 'production' }), { baseUrl: '', error: null })
+  assert.throws(() => assertApiConfigured({ error: 'invalid' }), ApiConfigurationError)
 })
 
 test('API configuration accepts valid HTTPS production URLs and trims trailing slashes', () => {

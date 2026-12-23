@@ -18,8 +18,10 @@ export function resolveApiConfiguration({ value, mode = 'development' } = {}) {
   const production = mode === 'production'
   const configured = typeof value === 'string' ? value.trim() : ''
   if (!configured) {
+    // Production staging serves the frontend and API from one origin, so an
+    // empty base URL means same-origin relative requests (e.g. /api/health).
     return production
-      ? { baseUrl: '', error: 'missing' }
+      ? { baseUrl: '', error: null }
       : { baseUrl: fallbackApiBaseUrl, error: null }
   }
 

@@ -69,3 +69,12 @@ test('corrupted preferences and storage failures fall back safely', () => {
   assert.equal(readSettingsPreferences(USER_A, failing).appearance, 'midnight')
   assert.equal(writeSettingsPreferences(USER_A, {}, failing), false)
 })
+
+test('reminder preferences persist per account and invalid lead times normalize', () => {
+  const storage = memoryStorage()
+  writeSettingsPreferences(USER_A, { reminders: { enabled: false, leadMinutes: 15 } }, storage)
+  writeSettingsPreferences(USER_B, { reminders: { enabled: true, leadMinutes: 999 } }, storage)
+  assert.deepEqual(readSettingsPreferences(USER_A, storage).reminders, { enabled: false, leadMinutes: 15 })
+  assert.deepEqual(readSettingsPreferences(USER_B, storage).reminders, { enabled: true, leadMinutes: 60 })
+  assert.deepEqual(readSettingsPreferences(null, storage).reminders, { enabled: true, leadMinutes: 60 })
+})

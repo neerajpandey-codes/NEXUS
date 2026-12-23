@@ -3,6 +3,7 @@ import { Check, Circle, Clock3, LoaderCircle, Pencil, Plus, Trash2, X } from 'lu
 import { useModalFocus } from '../../hooks/useModalFocus.js'
 import { completeUserTask, createUserTask, deleteUserTask, fetchUserTasks, updateUserTask } from '../../lib/api.js'
 import { browserTimeZone, groupTasksByDueDate, toLocalDateTimeInput, USER_TASKS_UPDATED_EVENT, validateTaskDraft } from '../../lib/personalWorkspace.js'
+import { getDueWithin24Hours } from '../../lib/taskReminders.js'
 
 const initialDraft = { title: '', description: '', dueAt: '' }
 
@@ -79,6 +80,10 @@ export default function TaskAgenda({ userId, authLoading, compact = false, onNav
   const loading = authLoading || Boolean(userId && (!matching || snapshot.status === 'loading'))
   const tasks = matching && snapshot.status === 'ready' ? snapshot.tasks : []
   const groups = useMemo(() => groupTasksByDueDate(tasks), [tasks])
+  const dueNext24 = useMemo(() => {
+    const todayIds = new Set(groups.today.map((task) => task.id))
+    return getDueWithin24Hours(tasks).filter((task) => !todayIds.has(task.id))
+  }, [groups.today, tasks])
 
   const openCreate = () => {
     setEditingId(null)
@@ -199,12 +204,13 @@ export default function TaskAgenda({ userId, authLoading, compact = false, onNav
     }} className="mt-2 min-h-9 rounded-lg border border-nexus-subtle px-3 text-[10px] text-slate-300">Try again</button></div>}
     {userId && !loading && snapshot?.status === 'ready' && <>
       {error && <p role="alert" className="mt-3 text-[10px] text-rose-300">{error}</p>}
-      {compact && groups.overdue.length === 0 && groups.today.length === 0 && <p className="mt-4 rounded-xl border border-dashed border-nexus-subtle px-4 py-4 text-xs text-slate-500">No open tasks are due today. Add a task or review what is coming next.</p>}
+      {compact && groups.overdue.length === 0 && groups.today.length === 0 && dueNext24.length === 0 && <p className="mt-4 rounded-xl border border-dashed border-nexus-subtle px-4 py-4 text-xs text-slate-500">No open tasks are due today. Add a task or review what is coming next.</p>}
       {!compact && tasks.length === 0 ? <div className="mt-4 rounded-xl border border-dashed border-nexus-subtle px-4 py-5 text-center"><p className="text-xs text-slate-400">No tasks yet</p><p className="mt-1 text-[10px] text-slate-600">Add a task to give your day a clear next step.</p></div> : <div className="mt-4">
         {compact ? <>
           {renderGroup('Overdue', groups.overdue, { overdue: true, limit: 2 })}
           {renderGroup('Today', groups.today, { limit: 4 })}
-          {groups.upcoming.length > 0 && <p className="mt-3 text-[10px] text-slate-600">{groups.upcoming.length} upcoming {groups.upcoming.length === 1 ? 'task' : 'tasks'} · open My Tasks to review</p>}
+          {renderGroup('Due in next 24 hours', dueNext24, { limit: 4 })}
+          {groups.upcoming.length > dueNext24.length && <p className="mt-3 text-[10px] text-slate-600">{groups.upcoming.length - dueNext24.length} more upcoming {groups.upcoming.length - dueNext24.length === 1 ? 'task' : 'tasks'} · open My Tasks to review</p>}
         </> : <>
           {renderGroup('Overdue', groups.overdue, { overdue: true })}
           {renderGroup('Today', groups.today)}

@@ -41,6 +41,7 @@ from app.services.task_assistant import (
     TASK_DELETE_CONTINUATION_INSTRUCTION,
     TASK_EDIT_MAX_CANDIDATES,
     TaskAssistantParseError,
+    build_task_agenda_response,
     build_task_edit_context,
     build_task_assistant_instruction,
     is_explicit_task_creation_request,
@@ -50,6 +51,7 @@ from app.services.task_assistant import (
     pending_task_edit_request,
     pending_task_delete_request,
     select_task_edit_candidates,
+    task_agenda_scope,
     parse_task_edit_output,
     parse_task_delete_output,
     parse_task_assistant_output,
@@ -317,7 +319,30 @@ def post_chat(
 
             pending_delete_request = pending_task_delete_request(request.history)
             is_delete_follow_up = pending_delete_request is not None
-            if is_task_delete_intent_candidate(request.message) or is_delete_follow_up:
+            agenda_scope = task_agenda_scope(request.message)
+            if agenda_scope is not None and not is_delete_follow_up and pending_task_edit_request(request.history) is None:
+                agenda_timezone = request.timezone or "UTC"
+                try:
+                    agenda_now = datetime.now(resolve_user_timezone(agenda_timezone))
+                except TaskAssistantParseError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail={
+                            "code": "invalid_task_timezone",
+                            "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
+                        },
+                    ) from None
+                try:
+                    agenda_tasks = workspace_store.list_tasks(current_user.user_id)
+                except (OSError, sqlite3.Error):
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Your task list is temporarily unavailable. Please try again.",
+                    ) from None
+                response_text = build_task_agenda_response(
+                    agenda_tasks, timezone_name=agenda_timezone, now=agenda_now, scope=agenda_scope
+                )
+            elif is_task_delete_intent_candidate(request.message) or is_delete_follow_up:
                 delete_timezone = request.timezone or "UTC"
                 try:
                     delete_now = datetime.now(resolve_user_timezone(delete_timezone))

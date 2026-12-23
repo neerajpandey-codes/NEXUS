@@ -8,6 +8,7 @@ import { settingsDefaults } from '../data/phase7Data.js'
 import { useAuth } from '../context/AuthContext.js'
 import { getAccountIdentityInfo } from '../lib/authForms.js'
 import { fetchOwnerProfile, saveOwnerProfile } from '../lib/api.js'
+import { REMINDER_LEAD_OPTIONS } from '../lib/taskReminders.js'
 
 const appearanceOptions = [
   { id: 'midnight', label: 'Midnight', description: 'Deep space black with cyan', swatches: ['#07080D', '#00D9FF', '#8B5CF6'] },
@@ -60,6 +61,19 @@ export default function SettingsPage({ onNavigate }) {
     ...current,
     general: { ...current.general, [field]: value },
   }))
+
+  const updateReminders = (field, value) => setPreferences((current) => ({
+    ...current,
+    reminders: { ...current.reminders, [field]: value },
+  }))
+
+  const [notificationPermission, setNotificationPermission] = useState(
+    () => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission),
+  )
+  const requestNotificationPermission = async () => {
+    if (typeof Notification === 'undefined') return
+    try { setNotificationPermission(await Notification.requestPermission()) } catch { /* keep current state */ }
+  }
 
   const resetSettings = () => setPreferences(structuredClone(settingsDefaults))
 
@@ -163,8 +177,24 @@ export default function SettingsPage({ onNavigate }) {
           })}</div>
         </SettingsSection>
 
-        <SettingsSection icon={Bell} title="Notifications" description="Notification delivery is not available" delay={0.12}>
-          <p className="py-4 text-xs leading-5 text-slate-500">NEXUS has no email, push, or scheduled notification service connected, so notification controls are unavailable.</p>
+        <SettingsSection icon={Bell} title="Task reminders" description="In-app reminders while NEXUS is open" delay={0.12}>
+          <SettingsToggle title="Task reminders" description="Show due and overdue tasks in the reminder bell and Dashboard." checked={preferences.reminders.enabled} onChange={(value) => updateReminders('enabled', value)} />
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <span><span className="block text-[11px] font-medium text-slate-300">Remind me</span><span className="mt-1 block text-[9px] text-slate-600">How early a task enters your reminder window.</span></span>
+            <select aria-label="Reminder lead time" value={preferences.reminders.leadMinutes} disabled={!preferences.reminders.enabled} onChange={(event) => updateReminders('leadMinutes', Number(event.target.value))} className="h-11 rounded-lg border border-nexus-subtle bg-black/15 px-3 text-[10px] text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:opacity-50">
+              {REMINDER_LEAD_OPTIONS.map((option) => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nexus-subtle py-4">
+            <span><span className="block text-[11px] font-medium text-slate-300">Browser notifications</span><span className="mt-1 block max-w-md text-[9px] leading-4 text-slate-600">Optional alerts while the NEXUS tab is open. There is no push service, so closed-app notifications are not available yet.</span></span>
+            {notificationPermission === 'granted'
+              ? <span className="text-[10px] text-emerald-300">Enabled in this browser</span>
+              : notificationPermission === 'denied'
+                ? <span className="text-[10px] text-slate-500">Blocked in browser settings</span>
+                : notificationPermission === 'unsupported'
+                  ? <span className="text-[10px] text-slate-500">Not supported in this browser</span>
+                  : <button type="button" onClick={requestNotificationPermission} className="min-h-11 rounded-lg border border-nexus-cyan/20 bg-nexus-cyan/[0.05] px-4 text-[10px] text-nexus-cyan">Enable browser notifications</button>}
+          </div>
         </SettingsSection>
 
         <SettingsSection icon={Settings2} title="General" description="Fine tune how the workspace behaves" delay={0.18}>

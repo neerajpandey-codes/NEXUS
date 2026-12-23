@@ -12,5 +12,6 @@ export const aiModels = [
 export const settingsDefaults = {
   appearance: 'midnight',
   notifications: { product: true, activity: true, tips: false },
+  reminders: { enabled: true, leadMinutes: 60 },
   general: { compact: false, enterToSend: true, language: 'English (US)', chatModelId: null },
 }

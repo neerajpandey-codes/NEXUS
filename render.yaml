@@ -1,0 +1,45 @@
+# NEXUS staging Blueprint: one free Docker web service, frontend + API.
+# Secrets use sync: false — Render prompts for them at deploy time.
+# Never put real key values in this file.
+services:
+  - type: web
+    name: nexus-staging
+    runtime: docker
+    plan: free
+    branch: release/nexus-v1
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NEXUS_ENV
+        value: production
+      # Set to this service's own URL, e.g. https://nexus-staging.onrender.com
+      # (known after first deploy; update + redeploy if the name differs).
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # Supabase (same project as local; publishable key is public config)
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      # Empty = same-origin API. Do not set a URL here.
+      - key: VITE_API_BASE_URL
+        value: ""
+      # AI providers (enter in Render only, never in chat or repo)
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: openrouter/free
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_IMAGE_MODEL
+        value: gemini-3.1-flash-image
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: IMAGE_PROVIDER
+        value: ovhcloud

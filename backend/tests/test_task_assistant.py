@@ -21,6 +21,7 @@ from app.services.task_assistant import (
     TaskAssistantParseError,
     TASK_EDIT_CONTEXT_MAX_CHARS,
     TASK_EDIT_MAX_DESCRIPTION_CHARS,
+    build_task_agenda_response,
     build_task_edit_context,
     is_task_edit_intent_candidate,
     is_task_delete_intent_candidate,
@@ -32,6 +33,7 @@ from app.services.task_assistant import (
     pending_task_delete_request,
     parse_task_assistant_output,
     select_task_edit_candidates,
+    task_agenda_scope,
 )
 from app.services.task_store import UserWorkspaceStore
 from app.services.tavily_search import TavilySearchResult
@@ -841,3 +843,43 @@ def test_stale_task_delete_confirmation_returns_conflict_and_keeps_task(chat_env
     )
     assert response.status_code == 409
     assert chat_env.get_task(USER_A, task["id"])["title"] == "Changed elsewhere"
+
+
+def test_task_agenda_scope_recognizes_read_only_questions_only():
+    assert task_agenda_scope("What's due today?") == "today"
+    assert task_agenda_scope("Show my upcoming tasks") == "upcoming"
+    assert task_agenda_scope("What do I have tomorrow?") == "upcoming"
+    assert task_agenda_scope("Delete my DSA practice task") is None
+    assert task_agenda_scope("Remind me to call mom tomorrow") is None
+    assert task_agenda_scope("How do I plan my day?") is None
+
+
+def test_task_agenda_response_uses_real_tasks_and_excludes_completed():
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    tasks = [
+        {"title": "Old report", "due_at": "2026-12-22T09:00:00+00:00", "status": "pending"},
+        {"title": "DSA practice", "due_at": "2026-12-23T19:00:00+00:00", "status": "pending"},
+        {"title": "Done thing", "due_at": "2026-12-23T08:00:00+00:00", "status": "completed"},
+        {"title": "Future plan", "due_at": "2026-12-25T10:00:00+00:00", "status": "pending"},
+    ]
+    today = build_task_agenda_response(tasks, timezone_name="UTC", now=now, scope="today")
+    assert "Old report" in today and "DSA practice" in today
+    assert "Done thing" not in today and "Future plan" not in today
+    upcoming = build_task_agenda_response(tasks, timezone_name="UTC", now=now, scope="upcoming")
+    assert "DSA practice" in upcoming and "Future plan" in upcoming
+    empty = build_task_agenda_response([], timezone_name="UTC", now=now, scope="today")
+    assert "Nothing is due today" in empty
+
+
+def test_task_agenda_route_answers_without_calling_the_model(chat_env, monkeypatch):
+    from datetime import timedelta
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("agenda answers must not call the model")
+
+    monkeypatch.setattr(chat_route, "generate_chat_reply", forbidden)
+    due = datetime.now(timezone.utc) + timedelta(hours=2)
+    _add_task(chat_env, "Pay electricity bill", due_at=due)
+    response = _post({"message": "What's due today?", "timezone": "UTC"})
+    assert response.status_code == 200
+    assert "Pay electricity bill" in response.json()["response"]

@@ -30,7 +30,9 @@ test('Settings shows real account data, working profile-name editor, and unavail
   assert.match(markup, /Edit profile name/)
   assert.match(markup, /Save profile name/)
   assert.doesNotMatch(markup, /No saved information yet|Add information you choose to keep/)
-  assert.match(markup, /NEXUS has no email, push, or scheduled notification service connected/)
+  assert.match(markup, /Task reminders/)
+  assert.match(markup, /Reminder lead time/)
+  assert.match(markup, /no push service, so closed-app notifications are not available/)
   assert.doesNotMatch(markup, /Alex Morgan|alex\.morgan@nexus\.ai|Saved notification preferences; delivery is not configured/)
 })
 

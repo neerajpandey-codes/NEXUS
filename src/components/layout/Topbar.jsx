@@ -3,11 +3,14 @@ import { Bell, ChevronDown, Command, Search } from 'lucide-react'
 import BackendStatusIndicator from '../ui/BackendStatusIndicator.jsx'
 import { navigationItems } from './navigation.js'
 import { useAuth } from '../../context/AuthContext.js'
+import useTaskReminders from '../../hooks/useTaskReminders.js'
+import { formatDueRelative, reminderUrgency } from '../../lib/taskReminders.js'
 
 const pages = navigationItems.map(({ label }) => label)
 
 export default function Topbar({ activePage, onToggleSidebar, onNavigate, mobileMenuOpen, backendHealth }) {
-  const { user, isAnonymous, isAuthenticated, isLoading: authLoading } = useAuth()
+  const { user, userId, isAnonymous, isAuthenticated, isLoading: authLoading } = useAuth()
+  const { reminders, enabled: remindersEnabled } = useTaskReminders({ userId, isAuthenticated, authLoading })
   const [query, setQuery] = useState('')
   const [menu, setMenu] = useState(null)
   const searchRef = useRef(null)
@@ -51,8 +54,15 @@ export default function Topbar({ activePage, onToggleSidebar, onNavigate, mobile
         <BackendStatusIndicator {...backendHealth} labelClassName="hidden max-w-[4.25rem] truncate sm:inline sm:max-w-none" />
 
         <div className="relative">
-          <button type="button" aria-label="Notifications" aria-expanded={menu === 'notifications'} onClick={() => setMenu(menu === 'notifications' ? null : 'notifications')} className="relative grid h-10 w-10 place-items-center rounded-lg border border-nexus-subtle text-nexus-muted transition hover:border-nexus-border hover:bg-white/[0.05] hover:text-white sm:h-11 sm:w-11"><Bell size={17} /><span className="absolute right-[8px] top-[7px] h-1.5 w-1.5 rounded-full border border-nexus-sidebar bg-nexus-cyan" /></button>
-          {menu === 'notifications' && <div role="status" className="absolute right-0 top-12 z-50 w-64 rounded-xl border border-nexus-border bg-nexus-elevated p-4 shadow-2xl"><p className="text-xs font-medium text-slate-200">Notifications</p><p className="mt-2 text-[11px] leading-5 text-slate-500">You’re all caught up. Notifications are demo-only in this workspace.</p></div>}
+          <button type="button" aria-label={reminders.length ? `Notifications, ${reminders.length} task reminders` : 'Notifications'} aria-expanded={menu === 'notifications'} onClick={() => setMenu(menu === 'notifications' ? null : 'notifications')} className="relative grid h-10 w-10 place-items-center rounded-lg border border-nexus-subtle text-nexus-muted transition hover:border-nexus-border hover:bg-white/[0.05] hover:text-white sm:h-11 sm:w-11"><Bell size={17} />{reminders.length > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-rose-400 px-1 text-[9px] font-semibold text-black">{reminders.length > 9 ? '9+' : reminders.length}</span>}</button>
+          {menu === 'notifications' && <div role="status" aria-label="Task reminders" className="absolute right-0 top-12 z-50 w-72 rounded-xl border border-nexus-border bg-nexus-elevated p-4 shadow-2xl">
+            <p className="text-xs font-medium text-slate-200">Task reminders</p>
+            {!isAuthenticated ? <p className="mt-2 text-[11px] leading-5 text-slate-500">Sign in or continue as a guest to see task reminders.</p>
+              : !remindersEnabled ? <p className="mt-2 text-[11px] leading-5 text-slate-500">Reminders are turned off in Settings.</p>
+              : reminders.length === 0 ? <p className="mt-2 text-[11px] leading-5 text-slate-500">You’re all caught up. No tasks are due within your reminder window.</p>
+              : <ul className="mt-2 divide-y divide-nexus-subtle">{reminders.slice(0, 8).map((task) => <li key={task.id}><button type="button" onClick={() => { setMenu(null); goToPage('My Tasks') }} className="block w-full py-2 text-left hover:bg-white/[0.03]"><span className="block truncate text-[11px] font-medium text-slate-200">{task.title}</span><span className={`mt-0.5 block text-[10px] ${reminderUrgency(task) === 'overdue' ? 'text-rose-300' : 'text-slate-500'}`}>{formatDueRelative(task)}</span></button></li>)}</ul>}
+            {reminders.length > 8 && <p className="mt-2 text-[10px] text-slate-600">And {reminders.length - 8} more in My Tasks.</p>}
+          </div>}
         </div>
 
         <div className="mx-0.5 hidden h-7 w-px bg-white/[0.08] sm:block" />
