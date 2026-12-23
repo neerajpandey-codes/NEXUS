@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { AlertCircle, Check, Command, Copy, Sparkles } from 'lucide-react'
+import { AlertCircle, Check, Command, Copy, Sparkles, Square, Volume2 } from 'lucide-react'
 import { useState } from 'react'
 import { normalizeSources } from '../../lib/sources.js'
 import ChatMarkdown from './ChatMarkdown.jsx'
@@ -7,7 +7,7 @@ import TaskProposalCard from './TaskProposalCard.jsx'
 import TaskEditProposalCard from './TaskEditProposalCard.jsx'
 import TaskDeleteProposalCard from './TaskDeleteProposalCard.jsx'
 
-export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit, onConfirmTaskDelete, onCancelTaskDelete }) {
+export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit, onConfirmTaskDelete, onCancelTaskDelete, voiceOutputEnabled = true, isSpeaking = false, onToggleSpeak }) {
   const [copied, setCopied] = useState(false)
   const isAssistant = message.role === 'assistant'
   const sources = isAssistant ? normalizeSources(message.sources) : []
@@ -62,6 +62,7 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
             <a href={source.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="block truncate text-[10px] text-nexus-cyan/80 underline decoration-nexus-cyan/20 underline-offset-2 hover:text-nexus-cyan" title={source.url}>{source.title}</a>
           </li>)}</ul>
         </section>}
+        {isAssistant && voiceOutputEnabled && onToggleSpeak && <button type="button" onClick={() => onToggleSpeak(message)} aria-pressed={isSpeaking} aria-label={isSpeaking ? 'Stop speaking this response' : 'Listen to this response'} className={`mt-1.5 mr-1 inline-flex items-center gap-1 rounded px-1.5 py-1 text-[9px] transition hover:text-slate-300 ${isSpeaking ? 'text-nexus-cyan' : 'text-slate-600 opacity-100 sm:opacity-0 sm:group-hover:opacity-100'}`}>{isSpeaking ? <Square size={11} /> : <Volume2 size={11} />}{isSpeaking ? 'Stop' : 'Listen'}</button>}
         {isAssistant && <button type="button" onClick={copyMessage} aria-label={copied ? 'Copied response' : 'Copy response'} className="mt-1.5 flex items-center gap-1 rounded px-1.5 py-1 text-[9px] text-slate-600 opacity-100 transition hover:text-slate-300 sm:opacity-0 sm:group-hover:opacity-100">{copied ? <Check size={11} /> : <Copy size={11} />}{copied ? 'Copied' : 'Copy'}</button>}
       </div>
     </motion.article>

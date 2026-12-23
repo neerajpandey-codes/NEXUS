@@ -28,6 +28,10 @@ export function normalizeSettingsPreferences(saved) {
       enabled: typeof saved.reminders?.enabled === 'boolean' ? saved.reminders.enabled : settingsDefaults.reminders.enabled,
       leadMinutes: normalizeReminderLeadMinutes(saved.reminders?.leadMinutes),
     },
+    voice: {
+      inputEnabled: typeof saved.voice?.inputEnabled === 'boolean' ? saved.voice.inputEnabled : settingsDefaults.voice.inputEnabled,
+      outputEnabled: typeof saved.voice?.outputEnabled === 'boolean' ? saved.voice.outputEnabled : settingsDefaults.voice.outputEnabled,
+    },
     general: {
       compact: typeof saved.general?.compact === 'boolean' ? saved.general.compact : settingsDefaults.general.compact,
       enterToSend: typeof saved.general?.enterToSend === 'boolean' ? saved.general.enterToSend : settingsDefaults.general.enterToSend,

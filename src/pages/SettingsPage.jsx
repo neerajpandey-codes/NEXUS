@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, Check, LoaderCircle, MonitorCog, Palette, RotateCcw, Settings2, UserRound, ShieldCheck } from 'lucide-react'
+import { Bell, Check, LoaderCircle, Mic, MonitorCog, Palette, RotateCcw, Settings2, UserRound, ShieldCheck } from 'lucide-react'
 import GlassCard from '../components/ui/GlassCard.jsx'
 import SettingsSection from '../components/settings/SettingsSection.jsx'
 import SettingsToggle from '../components/settings/SettingsToggle.jsx'
@@ -65,6 +65,11 @@ export default function SettingsPage({ onNavigate }) {
   const updateReminders = (field, value) => setPreferences((current) => ({
     ...current,
     reminders: { ...current.reminders, [field]: value },
+  }))
+
+  const updateVoice = (field, value) => setPreferences((current) => ({
+    ...current,
+    voice: { ...current.voice, [field]: value },
   }))
 
   const [notificationPermission, setNotificationPermission] = useState(
@@ -195,6 +200,11 @@ export default function SettingsPage({ onNavigate }) {
                   ? <span className="text-[10px] text-slate-500">Not supported in this browser</span>
                   : <button type="button" onClick={requestNotificationPermission} className="min-h-11 rounded-lg border border-nexus-cyan/20 bg-nexus-cyan/[0.05] px-4 text-[10px] text-nexus-cyan">Enable browser notifications</button>}
           </div>
+        </SettingsSection>
+
+        <SettingsSection icon={Mic} title="Voice assistant" description="Speak to NEXUS and listen to responses (browser speech, Chrome/Edge)" delay={0.15}>
+          <SettingsToggle title="Voice input" description="Show the microphone button in AI Assistant. Push to talk only; the transcript is editable before sending." checked={preferences.voice.inputEnabled} onChange={(value) => updateVoice('inputEnabled', value)} />
+          <SettingsToggle title="Voice output" description="Show a Listen button on AI responses. Responses are never spoken automatically." checked={preferences.voice.outputEnabled} onChange={(value) => updateVoice('outputEnabled', value)} />
         </SettingsSection>
 
         <SettingsSection icon={Settings2} title="General" description="Fine tune how the workspace behaves" delay={0.18}>

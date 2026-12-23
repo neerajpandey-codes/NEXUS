@@ -9,6 +9,7 @@ import ChatComposer from './ChatComposer.jsx'
 import ChatEmptyState from './ChatEmptyState.jsx'
 import GuestChatQuotaGate from './GuestChatQuotaGate.jsx'
 import useSettingsPreferences from '../../hooks/useSettingsPreferences.js'
+import { createVoiceOutput } from '../../lib/voice.js'
 import { useAuth } from '../../context/AuthContext.js'
 import { dispatchDashboardPrompt } from '../../lib/dashboardWorkspace.js'
 import { resolveSelectedChatModel } from '../../lib/chatModelSelection.js'
@@ -59,6 +60,17 @@ export default function ChatPage({ launchRequest = null, onLaunchConsumed, onNav
 
 function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchConsumed, onNavigate }) {
   const [preferences, setPreferences] = useSettingsPreferences()
+  const [speakingMessageId, setSpeakingMessageId] = useState(null)
+  const voiceOutputRef = useRef(null)
+  if (!voiceOutputRef.current) {
+    voiceOutputRef.current = createVoiceOutput({ onSpeakingChange: setSpeakingMessageId })
+  }
+  useEffect(() => () => voiceOutputRef.current?.stop(), [])
+  const toggleSpeakMessage = (message) => {
+    const output = voiceOutputRef.current
+    if (speakingMessageId === message.id) output.stop()
+    else output.speak(message.id, message.content)
+  }
   const [launchNotice, setLaunchNotice] = useState('')
   const [modelSnapshot, setModelSnapshot] = useState(null)
   const matchingLaunchRequest = launchRequest?.ownerUserId === userId ? launchRequest : null
@@ -625,6 +637,9 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
                     onCancelTaskEdit={cancelTaskEditProposal}
                     onConfirmTaskDelete={confirmTaskDeleteProposal}
                     onCancelTaskDelete={cancelTaskDeleteProposal}
+                    voiceOutputEnabled={preferences.voice?.outputEnabled !== false}
+                    isSpeaking={speakingMessageId === message.id}
+                    onToggleSpeak={toggleSpeakMessage}
                   />)}
                   {isTyping && <ChatTypingIndicator />}
                 </>
@@ -641,7 +656,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
             {isAnonymous && quotaBusy && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-amber-200/80">All available guest message slots are processing. Please try again shortly.</p>}
             {isAnonymous && quotaExhausted
               ? <GuestChatQuotaGate limit={guestQuota?.limit ?? 10} onNavigate={onNavigate} />
-              : <ChatComposer onSend={sendMessage} onSummarize={summarizeDocuments} disabled={typingId !== null || !activeConversation || modelsLoading || !activeModelId} uploading={Boolean(uploadProgress)} enterToSend={preferences.general.enterToSend} documents={activeConversation?.documents ?? []} uploadProgress={uploadProgress?.conversationId === activeId ? uploadProgress : null} uploadError={uploadError} onUpload={uploadDocument} onRemoveDocument={removeDocument} webSearchEnabled={webSearchEnabled} onToggleWebSearch={toggleWebSearch} />}
+              : <ChatComposer onSend={sendMessage} onSummarize={summarizeDocuments} disabled={typingId !== null || !activeConversation || modelsLoading || !activeModelId} uploading={Boolean(uploadProgress)} enterToSend={preferences.general.enterToSend} documents={activeConversation?.documents ?? []} uploadProgress={uploadProgress?.conversationId === activeId ? uploadProgress : null} uploadError={uploadError} onUpload={uploadDocument} onRemoveDocument={removeDocument} webSearchEnabled={webSearchEnabled} onToggleWebSearch={toggleWebSearch} voiceInputEnabled={preferences.voice?.inputEnabled !== false} />}
             <p className="mt-2 text-center text-[9px] text-slate-700">AI responses can be inaccurate. Provider availability is not live-verified.</p>
           </div>
         </div>

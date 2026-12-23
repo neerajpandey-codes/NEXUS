@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
-import { ArrowUp, FileText, Globe2, Paperclip, Sparkles, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowUp, FileText, Globe2, Mic, Paperclip, Sparkles, Square, X } from 'lucide-react'
+import { appendTranscript, createVoiceInput, isVoiceInputSupported } from '../../lib/voice.js'
 
 export default function ChatComposer({
   onSend,
@@ -14,9 +15,36 @@ export default function ChatComposer({
   onSummarize,
   webSearchEnabled = false,
   onToggleWebSearch,
+  voiceInputEnabled = true,
 }) {
   const [value, setValue] = useState('')
   const fileInputRef = useRef(null)
+  const [voiceState, setVoiceState] = useState('idle')
+  const [voiceInterim, setVoiceInterim] = useState('')
+  const [voiceError, setVoiceError] = useState(null)
+  const voiceRef = useRef(null)
+  const voiceSupported = isVoiceInputSupported()
+
+  useEffect(() => () => voiceRef.current?.cancel(), [])
+
+  const toggleVoice = () => {
+    if (voiceState === 'listening') { voiceRef.current?.stop(); return }
+    setVoiceError(null)
+    setVoiceInterim('')
+    const input = createVoiceInput({
+      // Transcription goes into the editable composer only. It is never
+      // auto-sent, so task create/edit/delete still need explicit send +
+      // the existing proposal confirmation.
+      onTranscript: (text) => { setValue((current) => appendTranscript(current, text)); setVoiceInterim('') },
+      onInterim: setVoiceInterim,
+      onStateChange: (next, error) => {
+        setVoiceState(next === 'unsupported' ? 'idle' : next)
+        if (error) { setVoiceError(error); setVoiceInterim('') }
+      },
+    })
+    voiceRef.current = input
+    input.start()
+  }
 
   const submit = (event) => {
     event.preventDefault()
@@ -59,10 +87,15 @@ export default function ChatComposer({
           }} />
           <button type="button" onClick={() => fileInputRef.current?.click()} disabled={disabled || uploading} title="Attach a PDF document" aria-label="Attach a PDF document" className="grid h-11 w-11 place-items-center rounded-lg text-slate-500 transition hover:bg-white/5 hover:text-nexus-cyan disabled:cursor-not-allowed disabled:opacity-40"><Paperclip size={16} /></button>
           <button type="button" aria-pressed={webSearchEnabled} onClick={() => onToggleWebSearch?.(!webSearchEnabled)} disabled={disabled} className={`flex min-h-11 items-center gap-2 rounded-lg border px-3 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${webSearchEnabled ? 'border-nexus-cyan/30 bg-nexus-cyan/[0.08] text-nexus-cyan' : 'border-transparent text-slate-500 hover:bg-white/5 hover:text-slate-300'}`}><Globe2 size={14} />Web search<span className={`h-1.5 w-1.5 rounded-full ${webSearchEnabled ? 'bg-nexus-cyan' : 'bg-slate-700'}`} /></button>
+          {voiceInputEnabled && <button type="button" onClick={toggleVoice} disabled={disabled || voiceState === 'processing'} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop voice input' : 'Start voice input'} title={voiceSupported ? 'Speak instead of typing (push to talk)' : 'Voice input needs Chrome or Edge'} className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-40 ${voiceState === 'listening' ? 'bg-rose-400/15 text-rose-300' : 'text-slate-500 hover:bg-white/5 hover:text-nexus-cyan'}`}>{voiceState === 'listening' ? <Square size={15} /> : <Mic size={16} />}</button>}
           <div className="flex items-center gap-3"><span className="hidden text-[9px] text-slate-600 sm:block">{enterToSend ? 'Enter to send · Shift + Enter for a new line' : 'Use the send button to send'}</span><button type="submit" aria-label="Send message" disabled={disabled || !value.trim()} className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br nexus-primary-button from-nexus-purple to-indigo-500 text-white shadow-[0_4px_18px_rgba(99,102,241,.25)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"><ArrowUp size={18} /></button></div>
         </div>
         {uploadProgress && <p role="status" className="mt-2 px-1 text-[10px] text-nexus-cyan/80">{uploadProgress.percent < 100 ? `Uploading ${uploadProgress.filename} - ${uploadProgress.percent}%` : `Extracting text and checking scanned pages in ${uploadProgress.filename}...`}</p>}
         {uploadError && <p role="alert" className="mt-2 px-1 text-[10px] text-rose-300">{uploadError}</p>}
+        {voiceState === 'listening' && <p role="status" className="mt-2 flex items-center gap-2 px-1 text-[10px] text-rose-300"><span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />Listening… tap the square to stop.{voiceInterim && <span className="text-slate-400">“{voiceInterim}”</span>}</p>}
+        {voiceState === 'processing' && <p role="status" className="mt-2 px-1 text-[10px] text-slate-400">Processing speech…</p>}
+        {voiceError && <p role="alert" className="mt-2 px-1 text-[10px] text-rose-300">{voiceError}</p>}
+        {voiceInputEnabled && voiceSupported && voiceState === 'idle' && !voiceError && <p className="mt-2 px-1 text-[9px] text-slate-600">Voice uses your browser's speech service; the transcript appears above for you to edit before sending.</p>}
       </div>
     </form>
   )

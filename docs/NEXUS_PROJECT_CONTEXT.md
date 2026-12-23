@@ -1,0 +1,64 @@
+# NEXUS — Project Context
+
+Personal AI Execution Assistant. "Not just an AI that answers. An AI that helps you get things done."
+Unified assistant: tasks, schedules, personal memory, documents, chat, and eventually approved action execution. For students, freelancers, developers, business owners, professionals.
+
+## Architecture
+- Repo: `D:\cprogramming\nexus`, branch `release/nexus-v1`
+- Frontend: React 19, Vite, Tailwind CSS, JavaScript
+- Backend: Python, FastAPI, Uvicorn, SQLite + local file storage
+- Auth: Supabase Auth, Google OAuth, guest sessions; verified backend identity; user-scoped data isolation
+- AI: Gemini + OpenAI-compatible adapters (OpenRouter), model registry/selection, Tavily web search
+- Also: PDF extraction + contextual chat, Image Studio + history, Coding Assistant, Presentations, chat history, Personal Memory, task management
+
+## Key files
+- Backend: `backend/app/main.py`, `backend/app/api/routes/chat.py`, `backend/app/api/routes/tasks.py`, `backend/app/services/task_store.py`, `backend/app/services/task_assistant.py`, `backend/app/services/chat_completion.py`, `backend/app/services/chat_model_registry.py`, `backend/app/core/dependencies.py`, `backend/app/schemas/chat.py`
+- Frontend: `src/App.jsx`, `src/components/chat/ChatPage.jsx`, `src/components/dashboard/TaskAgenda.jsx`, `src/lib/api.js`, `src/lib/chatStorage.js`, `src/lib/taskProposalFlow.js`, `src/data/chatData.js`, `src/context/AuthContext.js`
+
+## Navigation (preserve)
+Primary: Dashboard, AI Assistant, My Tasks, Personal Memory, PDF Tools, Image Studio, Settings.
+More tools: Coding Assistant, Presentations, Models, Analytics.
+Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provider reliability).
+
+## Completed
+- Phase 1: Task foundation — authenticated CRUD, due dates/timezone, user-scoped SQLite (additive migrations), Dashboard agenda (overdue/today/upcoming/unscheduled/completed). Ownership from verified auth only.
+- Phase 2: Navigation restructure — 7 primary + More tools, responsive mobile nav, reuse existing chat/PDF flows.
+- Phase 3A: Personal Memory in AI chat — max 8 memories, 4,000 chars, 40 candidates, verified UUID ownership, memory failure never blocks chat, memories are untrusted context. No second memory system; never silently save personal info.
+- Phase 3B: AI task creation — intent → structured proposal → explicit confirmation → existing authenticated task API → Dashboard refresh. Owner-scoped confirmation keys, idempotency, timezone-aware dates, clarification for incomplete schedules. Live-verified with OpenRouter.
+- Phase 3C: AI task editing — identify existing task, multi-turn clarification (pending-edit marker persisted in chat history), edit proposal (existing vs proposed, changed fields only), explicit confirmation, PATCH same task. Ownership, expected-version (`X-Task-Updated-At`), idempotency, cancel without writes, stale-version 409, pending proposal restoration after refresh.
+
+## Phase 3C bug history (all fixed)
+1. Provider timeouts (OpenRouter free routing, small budget) — bounded task context, remaining-budget timeout, OpenRouter IPv4 transport binding.
+2. Clarification follow-up lost edit intent — pending-edit marker.
+3. Nested nullable fields stripped by `response_model_exclude_none` — preserve explicit nulls.
+4. Confusing shared task-list/task-update errors — separated messages.
+5. CORS preflight 400 on PATCH — `X-Task-Updated-At` was missing from allowlist in `backend/app/main.py`; added + regression test (OPTIONS 200, unauthenticated PATCH 401).
+
+## Providers
+- OpenRouter: works for chat + Phase 3B; had response-body timeouts on complex 3C requests; IPv4 binding implemented.
+- Gemini: HTTP 400 on some task workflows; unresolved model/task compatibility.
+- Do not remove either provider or change default model without owner approval. No reliability claims from mocked tests.
+
+## Mandatory rules
+1. Never rebuild from scratch or replace architecture unnecessarily.
+2. Preserve all working features (chat, history, PDF, Image Studio, auth, guest, memory, tasks, coding, presentations, models, settings).
+3. Preserve data: never delete/reset SQLite DB, uploads, image history, user records. Additive migrations only.
+4. Never weaken security: auth, ownership, UUID isolation, backend authorization, version checks, idempotency, explicit confirmation, validation. Never trust client-supplied user IDs.
+5. Protect uncommitted work: no `git reset --hard`, `git clean`, `git stash`, discard, stage, commit, push, or deploy without explicit owner permission. Inspect git status/diff before editing.
+6. No speculative fixes: reproduce → locate failing layer → inspect logs/request/response → root cause → smallest fix → regression test → relevant tests → live verification when possible. Never weaken validation to hide errors.
+7. No repeated generic audits; investigate only the relevant subsystem.
+8. Honest testing: distinguish unit/mocked/integration/browser/live-provider results.
+9. One phase at a time.
+
+## Roadmap
+- Phase 3D: AI task deletion — identify, clarify if ambiguous, deletion proposal, explicit confirmation, backend ownership, duplicate/retry protection. Never delete on inferred intent alone.
+- Phase 4A: In-app reminders complete and live-verified on staging 2026-12-23 (bell polls ~1/min; browser notifications permission-gated, tab-open only). Phase 4B scheduler/push: plan in `docs/NEXUS_PHASE4B_SCHEDULER_PLAN.md`, not implemented; no closed-app push claims until built and live-tested.
+- Phase 5: Voice implemented 2026-12-23 (browser Web Speech API, push-to-talk, transcript editable before send, per-response TTS, Settings toggles; Chrome/Edge full, Firefox no SpeechRecognition). Live mic test pending owner. Reuses existing AI/task workflows; text input unchanged.
+- Phase 6: Action Engine — previews, confirmation, status, safe retries, idempotency, auditability, permission boundaries. No unrestricted execution.
+- Phase 7: Personalization — memory retrieval, context, preferences; explicit user control stays.
+- Phase 8: Reliability/performance — provider fallback, timeouts, observability, persistence.
+- Phase 9: UI/UX polish — keep design language, no novelty redesigns.
+- Phase 10: Deployment — full tests/build, auth/guest/isolation/CRUD/AI/PDF/image/provider/persistence checks. SQLite needs persistent disk; single backend instance assumed. Deploy only with owner approval.
+
+## Priority order
+Stability > correctness > security > reliable execution > UX > new capabilities > performance > release.
