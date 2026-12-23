@@ -48,6 +48,7 @@ export function parseChatMarkdown(value) {
   let paragraph = []
   let list = null
   let codeLines = null
+  let codeLanguage = ''
 
   const flushParagraph = () => {
     if (!paragraph.length) return
@@ -63,8 +64,9 @@ export function parseChatMarkdown(value) {
   for (const line of lines) {
     if (codeLines) {
       if (/^\s*```/.test(line)) {
-        blocks.push({ type: 'pre', value: codeLines.join('\n') })
+        blocks.push({ type: 'pre', value: codeLines.join('\n'), language: codeLanguage })
         codeLines = null
+        codeLanguage = ''
       } else codeLines.push(line)
       continue
     }
@@ -72,6 +74,7 @@ export function parseChatMarkdown(value) {
       flushParagraph()
       flushList()
       codeLines = []
+      codeLanguage = line.match(/^\s*```([a-zA-Z0-9_+#.-]*)/)?.[1]?.toLowerCase() ?? ''
       continue
     }
 
@@ -107,7 +110,7 @@ export function parseChatMarkdown(value) {
     paragraph.push(normalizedLine.trim())
   }
 
-  if (codeLines) blocks.push({ type: 'pre', value: codeLines.join('\n') })
+  if (codeLines) blocks.push({ type: 'pre', value: codeLines.join('\n'), language: codeLanguage })
   flushParagraph()
   flushList()
   return blocks

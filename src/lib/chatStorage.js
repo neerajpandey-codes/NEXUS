@@ -24,8 +24,59 @@ const normalizeMessage = (message) => {
   const normalized = { id: message.id, role: message.role, content: message.content }
   if (typeof message.time === 'string') normalized.time = message.time
   if (message.isError === true) normalized.isError = true
+  if (message.role === 'assistant' && message.taskEditPending === true) normalized.taskEditPending = true
   const sources = normalizeSources(message.sources)
   if (sources.length) normalized.sources = sources
+  const proposal = message.taskProposal
+  if (isRecord(proposal)
+    && typeof proposal.title === 'string' && proposal.title.trim() && proposal.title.length <= 160
+    && typeof proposal.description === 'string' && proposal.description.length <= 2_000
+    && (proposal.dueAt === null || typeof proposal.dueAt === 'string' && Number.isFinite(Date.parse(proposal.dueAt)))
+    && typeof proposal.timezone === 'string' && proposal.timezone.length <= 64
+    && typeof proposal.confirmationKey === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(proposal.confirmationKey)
+    && ['pending', 'saving', 'saved', 'cancelled'].includes(proposal.status)) {
+    normalized.taskProposal = {
+      title: proposal.title.trim(), description: proposal.description,
+      dueAt: proposal.dueAt, timezone: proposal.timezone,
+      confirmationKey: proposal.confirmationKey, status: proposal.status === 'saving' ? 'pending' : proposal.status,
+    }
+    if (typeof proposal.error === 'string' && proposal.error.length <= 300) normalized.taskProposal.error = proposal.error
+  }
+  const editProposal = message.taskEditProposal
+  if (isRecord(editProposal) && typeof editProposal.taskId === 'string' && USER_ID_PATTERN.test(editProposal.taskId)
+    && typeof editProposal.expectedUpdatedAt === 'string' && Number.isFinite(Date.parse(editProposal.expectedUpdatedAt))
+    && typeof editProposal.confirmationKey === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(editProposal.confirmationKey)
+    && isRecord(editProposal.existing) && editProposal.existing.id === editProposal.taskId
+    && typeof editProposal.existing.title === 'string' && editProposal.existing.title.trim()
+    && typeof editProposal.existing.description === 'string'
+    && (editProposal.existing.dueAt === null || typeof editProposal.existing.dueAt === 'string' && Number.isFinite(Date.parse(editProposal.existing.dueAt)))
+    && typeof editProposal.existing.timezone === 'string'
+    && ['pending', 'completed'].includes(editProposal.existing.status)
+    && typeof editProposal.existing.createdAt === 'string' && typeof editProposal.existing.updatedAt === 'string'
+    && ['pending', 'saving', 'saved', 'cancelled'].includes(editProposal.status)
+    && typeof editProposal.clearDue === 'boolean'
+    && isRecord(editProposal.updates)) {
+    const updates = {}
+    if (typeof editProposal.updates.title === 'string' && editProposal.updates.title.trim() && editProposal.updates.title.length <= 160) updates.title = editProposal.updates.title.trim()
+    if (typeof editProposal.updates.description === 'string' && editProposal.updates.description.length <= 2_000) updates.description = editProposal.updates.description
+    if (Object.hasOwn(editProposal.updates, 'dueAt')
+      && (editProposal.updates.dueAt === null || typeof editProposal.updates.dueAt === 'string' && Number.isFinite(Date.parse(editProposal.updates.dueAt)))) updates.dueAt = editProposal.updates.dueAt
+    if (typeof editProposal.updates.timezone === 'string' && editProposal.updates.timezone.length <= 64) updates.timezone = editProposal.updates.timezone
+    if (Object.keys(updates).length) {
+      normalized.taskEditProposal = {
+        taskId: editProposal.taskId,
+        expectedUpdatedAt: editProposal.expectedUpdatedAt,
+        existing: editProposal.existing,
+        updates,
+        clearDue: editProposal.clearDue,
+        confirmationKey: editProposal.confirmationKey,
+        status: editProposal.status === 'saving' ? 'pending' : editProposal.status,
+      }
+      if (typeof editProposal.error === 'string' && editProposal.error.length <= 300) normalized.taskEditProposal.error = editProposal.error
+    }
+  }
   return normalized
 }
 

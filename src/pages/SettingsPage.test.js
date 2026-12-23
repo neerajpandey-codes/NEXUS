@@ -18,7 +18,7 @@ function render(auth) {
     createElement(SettingsPreferencesProvider, null, createElement(SettingsPage, { onNavigate: () => {} }))))
 }
 
-test('Settings shows real session account data and accurately labels local notification preferences', () => {
+test('Settings shows real account data, working profile-name editor, and unavailable notification delivery', () => {
   const markup = render({
     isAuthenticated: true,
     userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -27,9 +27,11 @@ test('Settings shows real session account data and accurately labels local notif
   })
   assert.match(markup, /real@example\.com/)
   assert.match(markup, /Google account/)
-  assert.match(markup, /Saved notification preferences; delivery is not configured/)
-  assert.match(markup, /NEXUS does not send these notifications/)
-  assert.doesNotMatch(markup, /Alex Morgan|alex\.morgan@nexus\.ai|Save profile|No account service is connected/)
+  assert.match(markup, /Edit profile name/)
+  assert.match(markup, /Save profile name/)
+  assert.doesNotMatch(markup, /No saved information yet|Add information you choose to keep/)
+  assert.match(markup, /NEXUS has no email, push, or scheduled notification service connected/)
+  assert.doesNotMatch(markup, /Alex Morgan|alex\.morgan@nexus\.ai|Saved notification preferences; delivery is not configured/)
 })
 
 test('Settings account section handles auth loading and missing account data', () => {

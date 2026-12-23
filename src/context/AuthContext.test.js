@@ -432,6 +432,77 @@ test('failed sign out returns a safe error and preserves the current session', a
   assert.equal(controller.getSnapshot().isAuthenticated, true)
 })
 
+test('profile name updates persist through Supabase metadata and publish the updated user', async () => {
+  const originalUser = { id: 'profile-user', is_anonymous: false, user_metadata: { name: 'Old name' } }
+  const session = { user: originalUser }
+  const updateUser = async (attributes) => ({
+    data: { user: { ...originalUser, user_metadata: attributes.data } },
+    error: null,
+  })
+  const controller = createAuthStateController({ auth: {
+    getSession: async () => ({ data: { session }, error: null }),
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    updateUser,
+  } })
+  controller.start()
+  await tick()
+
+  const result = await controller.updateProfileName('  New name  ')
+
+  assert.deepEqual(result, { success: true, displayName: 'New name' })
+  assert.equal(controller.getSnapshot().user.user_metadata.full_name, 'New name')
+  assert.equal(controller.getSnapshot().userId, originalUser.id)
+  controller.stop()
+})
+
+test('profile name validation and provider failures return safe errors', async () => {
+  let updateCalls = 0
+  const session = { user: { id: 'profile-error-user', is_anonymous: true } }
+  const controller = createAuthStateController({ auth: {
+    getSession: async () => ({ data: { session }, error: null }),
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    updateUser: async () => { updateCalls += 1; return { error: { message: 'sensitive upstream information' } } },
+  } })
+  controller.start()
+  await tick()
+
+  assert.match((await controller.updateProfileName('  ')).error, /1 to 80 characters/)
+  assert.match((await controller.updateProfileName('x'.repeat(81))).error, /1 to 80 characters/)
+  const result = await controller.updateProfileName('Guest display name')
+  assert.match(result.error, /could not be updated/)
+  assert.doesNotMatch(result.error, /sensitive upstream information/)
+  assert.equal(updateCalls, 1)
+  assert.equal(controller.getSnapshot().userId, session.user.id)
+  controller.stop()
+})
+
+test('concurrent profile updates share one Supabase request', async () => {
+  const originalUser = { id: 'profile-concurrent-user', is_anonymous: false }
+  const session = { user: originalUser }
+  let updateCalls = 0
+  let resolveUpdate
+  const controller = createAuthStateController({ auth: {
+    getSession: async () => ({ data: { session }, error: null }),
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    updateUser: async () => {
+      updateCalls += 1
+      return new Promise((resolve) => { resolveUpdate = resolve })
+    },
+  } })
+  controller.start()
+  await tick()
+
+  const first = controller.updateProfileName('Saved name')
+  const second = controller.updateProfileName('Ignored concurrent name')
+  assert.equal(updateCalls, 1)
+  resolveUpdate({ data: { user: { ...originalUser, user_metadata: { full_name: 'Saved name' } } }, error: null })
+  const [firstResult, secondResult] = await Promise.all([first, second])
+  assert.deepEqual(firstResult, { success: true, displayName: 'Saved name' })
+  assert.deepEqual(secondResult, firstResult)
+  assert.equal(controller.getSnapshot().user.user_metadata.full_name, 'Saved name')
+  controller.stop()
+})
+
 test('password recovery requires the Supabase recovery event and shares concurrent updates', async () => {
   const session = { user: { id: 'recovery-user', is_anonymous: false } }
   let listener

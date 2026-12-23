@@ -31,7 +31,7 @@ function HistoryThumbnail({ item, onSelect }) {
     return () => observer.disconnect()
   }, [])
 
-  return <button ref={containerRef} type="button" onClick={() => onSelect(item)} aria-label={`View image: ${item.prompt}`} className="block aspect-square w-full overflow-hidden bg-[#070914] focus-visible:outline focus-visible:outline-2 focus-visible:outline-nexus-cyan">
+  return <button ref={containerRef} type="button" onClick={() => onSelect(item)} aria-label={`View image: ${item.prompt}`} className="block aspect-square w-full overflow-hidden bg-nexus-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-nexus-cyan">
     {image.url
       ? <img src={image.url} alt={item.prompt} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
       : <span role={image.status === 'error' ? 'img' : 'status'} aria-label={image.status === 'error' ? 'Image unavailable' : 'Loading image'} className="grid h-full w-full place-items-center text-[10px] text-slate-600">
@@ -44,17 +44,17 @@ function HistoryPreview({ item, onClose }) {
   const image = useAuthenticatedImage(item.image_id)
   const dialogRef = useModalFocus({ onEscape: onClose })
 
-  return <motion.div key="history-preview" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[100] flex items-center justify-center bg-[#03040b]/90 p-3 backdrop-blur-md sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <motion.div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="history-preview-title" tabIndex={-1} initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="relative flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0d1a] shadow-[0_30px_100px_rgba(0,0,0,.55)]">
-      <div className="flex items-start justify-between gap-4 border-b border-white/[0.07] p-4 sm:p-5">
+  return <motion.div key="history-preview" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[100] flex items-center justify-center bg-nexus-background/90 p-3 backdrop-blur-md sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <motion.div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="history-preview-title" tabIndex={-1} initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="relative flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-nexus-border bg-nexus-panel shadow-[0_30px_100px_rgba(0,0,0,.55)]">
+      <div className="flex items-start justify-between gap-4 border-b border-nexus-subtle p-4 sm:p-5">
         <div className="min-w-0"><h3 id="history-preview-title" className="text-sm font-medium text-white">Saved image</h3><p className="mt-1 text-[10px] text-slate-500">{formatDate(item.created_at)}</p></div>
-        <button type="button" onClick={onClose} aria-label="Close image preview" className="grid min-h-10 min-w-10 shrink-0 place-items-center rounded-lg border border-white/[0.08] text-slate-300 hover:bg-white/[0.06]"><X size={16} /></button>
+        <button type="button" onClick={onClose} aria-label="Close image preview" className="grid min-h-10 min-w-10 shrink-0 place-items-center rounded-lg border border-nexus-subtle text-slate-300 hover:bg-white/[0.06]"><X size={16} /></button>
       </div>
       <div className="min-h-0 overflow-auto p-3 sm:p-5">
         {image.url
           ? <img src={image.url} alt={item.prompt} className="mx-auto max-h-[65vh] max-w-full rounded-lg object-contain" />
           : image.status === 'error'
-            ? <div className="mx-auto grid min-h-48 max-w-xl place-items-center gap-2 text-center"><p role="alert" className="text-xs text-rose-200">{image.error}</p><button type="button" onClick={image.retry} className="min-h-10 rounded-lg border border-white/[0.1] px-4 text-[10px] text-slate-200">Retry image</button></div>
+            ? <div className="mx-auto grid min-h-48 max-w-xl place-items-center gap-2 text-center"><p role="alert" className="text-xs text-rose-200">{image.error}</p><button type="button" onClick={image.retry} className="min-h-10 rounded-lg border border-nexus-border px-4 text-[10px] text-slate-200">Retry image</button></div>
             : <div role="status" className="grid min-h-48 place-items-center gap-2 text-xs text-slate-400"><LoaderCircle size={18} className="animate-spin" />Loading saved image...</div>}
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0"><p className="text-[9px] font-medium uppercase tracking-[0.15em] text-slate-500">Original prompt</p><p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-200">{item.prompt}</p></div>
@@ -91,15 +91,15 @@ export default function ImageHistoryGallery({
           <h3 id="image-history-heading" className="mt-1 text-lg font-semibold text-white">Image History</h3>
           <p className="mt-1 text-[11px] text-slate-500">Saved images stay available after you leave Image Studio.</p>
         </div>
-        {status !== 'loading' && <button type="button" onClick={onRefresh} className="min-h-10 rounded-lg border border-white/[0.08] bg-white/[0.025] px-3 text-[10px] text-slate-300 transition hover:bg-white/[0.06]">Refresh history</button>}
+        {status !== 'loading' && <button type="button" onClick={onRefresh} className="min-h-10 rounded-lg border border-nexus-subtle bg-white/[0.025] px-3 text-[10px] text-slate-300 transition hover:bg-white/[0.06]">Refresh history</button>}
       </div>
 
       {error && <p role="alert" className="mb-4 rounded-lg border border-rose-400/15 bg-rose-400/[0.06] px-3 py-2.5 text-[11px] leading-5 text-rose-200">{error}</p>}
-      {status === 'loading' && <div role="status" className="flex min-h-28 items-center justify-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.015] text-xs text-slate-400"><LoaderCircle size={15} className="animate-spin" />Loading saved images...</div>}
-      {status === 'error' && <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] p-6 text-center"><p className="text-xs text-slate-400">Image history is temporarily unavailable.</p><button type="button" onClick={onRefresh} className="mt-3 min-h-10 rounded-lg border border-nexus-cyan/20 px-4 text-[10px] text-nexus-cyan">Try again</button></div>}
-      {status === 'ready' && history.length === 0 && <div className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.015] px-4 py-10 text-center"><ImageIcon className="mx-auto text-slate-600" size={23} /><p className="mt-3 text-xs font-medium text-slate-300">No saved images yet</p><p className="mt-1 text-[10px] text-slate-600">Generated images will appear here automatically.</p></div>}
+      {status === 'loading' && <div role="status" className="flex min-h-28 items-center justify-center gap-2 rounded-xl border border-nexus-subtle bg-white/[0.015] text-xs text-slate-400"><LoaderCircle size={15} className="animate-spin" />Loading saved images...</div>}
+      {status === 'error' && <div className="rounded-xl border border-nexus-subtle bg-white/[0.015] p-6 text-center"><p className="text-xs text-slate-400">Image history is temporarily unavailable.</p><button type="button" onClick={onRefresh} className="mt-3 min-h-10 rounded-lg border border-nexus-cyan/20 px-4 text-[10px] text-nexus-cyan">Try again</button></div>}
+      {status === 'ready' && history.length === 0 && <div className="rounded-xl border border-dashed border-nexus-subtle bg-white/[0.015] px-4 py-10 text-center"><ImageIcon className="mx-auto text-slate-600" size={23} /><p className="mt-3 text-xs font-medium text-slate-300">No saved images yet</p><p className="mt-1 text-[10px] text-slate-600">Generated images will appear here automatically.</p></div>}
       {status === 'ready' && history.length > 0 && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-        {history.map((item) => <article key={item.image_id} className="group min-w-0 overflow-hidden rounded-xl border border-white/[0.07] bg-[#0b0d1a]/75 shadow-[0_12px_35px_rgba(0,0,0,.12)]">
+        {history.map((item) => <article key={item.image_id} className="group min-w-0 overflow-hidden rounded-xl border border-nexus-subtle bg-nexus-panel/75 shadow-[0_12px_35px_rgba(0,0,0,.12)]">
           <HistoryThumbnail item={item} onSelect={onSelect} />
           <div className="p-3">
             <p className="line-clamp-2 min-h-8 text-[10px] leading-4 text-slate-300" title={item.prompt}>{item.prompt}</p>
@@ -111,7 +111,7 @@ export default function ImageHistoryGallery({
           </div>
         </article>)}
       </div>}
-      {status === 'ready' && history.length < historyTotal && <div className="mt-5 text-center"><button type="button" onClick={onLoadMore} disabled={loadingMore} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.025] px-5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] disabled:opacity-50">{loadingMore && <LoaderCircle size={13} className="animate-spin" />}{loadingMore ? 'Loading...' : 'Load more images'}</button></div>}
+      {status === 'ready' && history.length < historyTotal && <div className="mt-5 text-center"><button type="button" onClick={onLoadMore} disabled={loadingMore} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-nexus-subtle bg-white/[0.025] px-5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] disabled:opacity-50">{loadingMore && <LoaderCircle size={13} className="animate-spin" />}{loadingMore ? 'Loading...' : 'Load more images'}</button></div>}
     </section>
 
     <AnimatePresence>

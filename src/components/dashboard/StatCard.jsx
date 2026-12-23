@@ -13,7 +13,7 @@ export default function StatCard({ stat, index }) {
 
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay: index * 0.07 }} whileHover={{ y: -3 }} whileTap={{ scale: 0.99 }}>
-      <GlassCard className="group relative h-full overflow-hidden p-4 transition-colors duration-300 hover:border-white/[0.14] sm:p-5">
+      <GlassCard className="group relative h-full overflow-hidden p-4 transition-colors duration-300 hover:border-nexus-border sm:p-5">
         <div className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-nexus-purple/[0.06] blur-2xl transition-opacity group-hover:opacity-150" />
         <div className="relative flex items-start justify-between gap-3">
           <div>

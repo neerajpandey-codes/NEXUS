@@ -9,7 +9,7 @@ export default function PromptResponse({ prompt, response, state }) {
   return (
     <motion.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mx-auto mt-7 w-full max-w-2xl text-left" aria-live="polite">
       <div className="mb-3 flex items-center justify-end">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md border border-white/[0.08] bg-white/[0.045] px-4 py-3 text-sm leading-6 text-slate-300">{prompt}</div>
+        <div className="max-w-[85%] rounded-2xl rounded-br-md border border-nexus-subtle bg-white/[0.045] px-4 py-3 text-sm leading-6 text-slate-300">{prompt}</div>
       </div>
       <GlassCard className="p-4 sm:p-5">
         <div className="mb-3 flex items-center gap-2 text-[11px] font-medium text-nexus-cyan">

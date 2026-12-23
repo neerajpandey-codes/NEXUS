@@ -4,7 +4,7 @@ import { ChevronDown, Download, Image as ImageIcon, LoaderCircle, Sparkles, Wand
 import GlassCard from '../components/ui/GlassCard.jsx'
 import ImageHistoryGallery from '../components/images/ImageHistoryGallery.jsx'
 import ImageVariationsDialog from '../components/images/ImageVariationsDialog.jsx'
-import { deleteImageHistoryEntry, enhanceImagePrompt, generateImage, generateImageVariations, getImageHistory } from '../lib/api.js'
+import { createImageGenerationIdempotencyManager, deleteImageHistoryEntry, enhanceImagePrompt, generateImage, generateImageVariations, getImageHistory, getImageProviderRegistry } from '../lib/api.js'
 import { applyEnhancedPromptToImageStudioState, validateImagePrompt, validateNegativeImagePrompt } from '../lib/imageGeneration.js'
 import PromptEnhanceControl from '../components/images/PromptEnhanceControl.jsx'
 
@@ -27,6 +27,10 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
   const [historyStatus, setHistoryStatus] = useState('loading')
   const [loadingMore, setLoadingMore] = useState(false)
   const [historyError, setHistoryError] = useState('')
+  const [imageProviders, setImageProviders] = useState([])
+  const [selectedProviderId, setSelectedProviderId] = useState(null)
+  const [providerRegistryStatus, setProviderRegistryStatus] = useState('loading')
+  const [providerRegistryError, setProviderRegistryError] = useState('')
   const [selectedHistoryItem, setSelectedHistoryItem] = useState(null)
   const [deletingImageId, setDeletingImageId] = useState(null)
   const [variationSource, setVariationSource] = useState(null)
@@ -36,11 +40,17 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
   const [variationError, setVariationError] = useState('')
   const [retryRemaining, setRetryRemaining] = useState(0)
   const requestInProgress = useRef(false)
+  const generationIdempotency = useRef(null)
+  if (!generationIdempotency.current) generationIdempotency.current = createImageGenerationIdempotencyManager()
   const enhancementInProgress = useRef(false)
   const variationRequestInProgress = useRef(false)
   const retryUntil = useRef(0)
   const validation = validateImagePrompt(prompt)
   const negativeValidation = validateNegativeImagePrompt(negativePrompt)
+  const selectedImageProvider = imageProviders.find((item) => item.providerId === selectedProviderId) ?? null
+  const negativePromptUnsupported = Boolean(
+    selectedImageProvider && !selectedImageProvider.supportsNegativePrompt && negativeValidation.value,
+  )
   const isGenerating = studioState.status === 'generating'
   const image = studioState.result
   const isRateLimited = retryRemaining > 0
@@ -52,7 +62,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
     setEnhancementError('')
     setEnhancementFeedback('')
     try {
-      const enhancedPrompt = await enhanceImagePrompt(validation.value)
+      const enhancedPrompt = await enhanceImagePrompt(validation.value, { negativePrompt })
       const nextPromptState = applyEnhancedPromptToImageStudioState(
         { prompt: validation.value, originalPrompt, negativePrompt },
         enhancedPrompt,
@@ -107,6 +117,22 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
   useEffect(() => { refreshHistory() }, [refreshHistory])
 
   useEffect(() => {
+    let active = true
+    getImageProviderRegistry().then((registry) => {
+      if (!active) return
+      setImageProviders(registry.providers)
+      setSelectedProviderId(registry.defaultProviderId)
+      setProviderRegistryStatus('ready')
+      setProviderRegistryError('')
+    }).catch((error) => {
+      if (!active) return
+      setProviderRegistryStatus('error')
+      setProviderRegistryError(error.message || 'Image provider options could not be loaded. The server default remains available.')
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
     if (!retryUntil.current) return undefined
     const updateRemaining = () => {
       const remaining = Math.max(0, Math.ceil((retryUntil.current - Date.now()) / 1000))
@@ -120,12 +146,23 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
 
   const submit = async (event) => {
     event.preventDefault()
-    if (!validation.valid || !negativeValidation.valid || isGenerating || enhancingPrompt || enhancementInProgress.current || requestInProgress.current) return
+    if (!validation.valid || !negativeValidation.valid || negativePromptUnsupported || isGenerating || enhancingPrompt || enhancementInProgress.current || requestInProgress.current) return
 
     requestInProgress.current = true
+    const requestIdentity = JSON.stringify([
+      validation.value,
+      negativeValidation.value,
+      selectedProviderId,
+    ])
+    const idempotencyKey = generationIdempotency.current.keyFor(requestIdentity)
     onStudioStateChange({ status: 'generating', error: '' })
     try {
-      const generated = await generateImage(validation.value, { negativePrompt: negativeValidation.value })
+      const generated = await generateImage(validation.value, {
+        negativePrompt: negativeValidation.value,
+        providerId: selectedProviderId,
+        idempotencyKey,
+      })
+      generationIdempotency.current.complete(idempotencyKey)
       onStudioStateChange({
         status: 'ready',
         error: '',
@@ -218,7 +255,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
           <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">Image Studio</h2>
           <p className="mt-2 max-w-xl text-xs leading-5 text-nexus-muted">Turn a clear description into a visual concept with NEXUS.</p>
         </div>
-        <span className="inline-flex w-fit items-center gap-2 rounded-full border border-nexus-cyan/15 bg-nexus-cyan/[0.045] px-3 py-2 text-[10px] text-slate-400"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />SDXL image generation</span>
+        <span className="inline-flex w-fit items-center gap-2 rounded-full border border-nexus-cyan/15 bg-nexus-cyan/[0.045] px-3 py-2 text-[10px] text-slate-400"><span className={`h-1.5 w-1.5 rounded-full ${providerRegistryStatus === 'ready' ? 'bg-slate-400' : 'bg-amber-300'}`} />{selectedImageProvider?.displayName ?? (providerRegistryStatus === 'loading' ? 'Loading image providers…' : 'Server-selected image provider')}</span>
       </motion.div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
@@ -226,6 +263,27 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
           <div className="mb-5 flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl border border-nexus-purple/20 bg-nexus-purple/[0.1] text-nexus-cyan"><Sparkles size={18} /></span>
             <div><h3 className="text-sm font-medium text-slate-100">Describe your image</h3><p className="mt-1 text-[10px] text-slate-500">Be specific about subject, lighting and style.</p></div>
+          </div>
+
+          <div className="mb-5">
+            <label htmlFor="image-provider" className="mb-2 block text-[10px] font-medium uppercase tracking-[0.15em] text-slate-500">Image provider</label>
+            <select
+              id="image-provider"
+              value={selectedProviderId ?? ''}
+              disabled={providerRegistryStatus !== 'ready' || isGenerating || enhancingPrompt}
+              onChange={(event) => setSelectedProviderId(event.target.value)}
+              className="min-h-11 w-full rounded-xl border border-nexus-subtle bg-nexus-input/75 px-3 text-xs text-slate-200 outline-none focus:border-nexus-cyan/35 focus:ring-2 focus:ring-nexus-cyan/10 disabled:opacity-60"
+            >
+              {providerRegistryStatus === 'loading' && <option value="">Loading configured providers…</option>}
+              {imageProviders.map((provider) => <option key={provider.providerId} value={provider.providerId} disabled={!provider.configured}>
+                {provider.displayName}{provider.configured ? '' : ' — not configured'}
+              </option>)}
+            </select>
+            {providerRegistryStatus === 'ready' && selectedImageProvider && <p className="mt-2 text-[10px] leading-4 text-slate-500">
+              Model: <span className="text-slate-400">{selectedImageProvider.modelId}</span>. Configuration means credentials are present; live availability is checked when generating.
+              {!selectedImageProvider.supportsNegativePrompt && ' This model does not support a separate negative prompt.'}
+            </p>}
+            {providerRegistryStatus === 'error' && <p role="status" className="mt-2 text-[10px] leading-4 text-amber-200/80">{providerRegistryError} Requests will use the server default.</p>}
           </div>
 
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -253,7 +311,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
             rows={7}
             maxLength={2000}
             aria-describedby="image-prompt-help image-prompt-count"
-            className="min-h-40 w-full resize-y rounded-xl border border-white/[0.08] bg-[#090b18]/75 p-4 text-sm leading-6 text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-nexus-cyan/35 focus:ring-2 focus:ring-nexus-cyan/10"
+            className="min-h-40 w-full resize-y rounded-xl border border-nexus-subtle bg-nexus-input/75 p-4 text-sm leading-6 text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-nexus-cyan/35 focus:ring-2 focus:ring-nexus-cyan/10"
           />
           <div className="mt-2 flex items-start justify-between gap-3">
             <p id="image-prompt-help" className="text-[10px] leading-4 text-slate-600">A few descriptive details help guide the composition.</p>
@@ -262,7 +320,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
 
           <div className="mt-5">
             <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.15em] text-slate-500">Try an example</p>
-            <div className="flex flex-wrap gap-2">{promptExamples.map((example, index) => <button key={example} type="button" onClick={() => setPrompt(example)} disabled={isGenerating || enhancingPrompt} className="min-h-9 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-left text-[10px] leading-4 text-slate-400 transition hover:border-nexus-purple/30 hover:bg-nexus-purple/[0.07] hover:text-slate-200 disabled:opacity-50">{['Dreamscape', 'Product study', 'City scene'][index]}</button>)}</div>
+            <div className="flex flex-wrap gap-2">{promptExamples.map((example, index) => <button key={example} type="button" onClick={() => setPrompt(example)} disabled={isGenerating || enhancingPrompt} className="min-h-9 rounded-lg border border-nexus-subtle bg-white/[0.025] px-3 py-2 text-left text-[10px] leading-4 text-slate-400 transition hover:border-nexus-purple/30 hover:bg-nexus-purple/[0.07] hover:text-slate-200 disabled:opacity-50">{['Dreamscape', 'Product study', 'City scene'][index]}</button>)}</div>
           </div>
 
           <div className="mt-4">
@@ -272,7 +330,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
               aria-controls="negative-image-prompt-panel"
               onClick={() => setNegativePromptOpen((open) => !open)}
               disabled={isGenerating || enhancingPrompt}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 text-[10px] font-medium text-slate-400 transition hover:bg-white/[0.05] hover:text-slate-200 disabled:opacity-50"
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-nexus-subtle bg-white/[0.025] px-3 text-[10px] font-medium text-slate-400 transition hover:bg-white/[0.05] hover:text-slate-200 disabled:opacity-50"
             >
               <ChevronDown size={13} className={`transition-transform ${negativePromptOpen ? 'rotate-180' : ''}`} />
               Negative prompt (optional)
@@ -288,7 +346,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
                 rows={3}
                 maxLength={2000}
                 aria-describedby="negative-image-prompt-help negative-image-prompt-count"
-                className="min-h-20 w-full resize-y rounded-xl border border-white/[0.08] bg-[#090b18]/75 p-3 text-xs leading-5 text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-nexus-cyan/35 focus:ring-2 focus:ring-nexus-cyan/10"
+                className="min-h-20 w-full resize-y rounded-xl border border-nexus-subtle bg-nexus-input/75 p-3 text-xs leading-5 text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-nexus-cyan/35 focus:ring-2 focus:ring-nexus-cyan/10"
               />
               <div className="mt-1 flex justify-between gap-3">
                 <p id="negative-image-prompt-help" className="text-[10px] leading-4 text-slate-600">Optional instructions for elements or qualities to avoid.</p>
@@ -298,10 +356,12 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
             </div>}
           </div>
 
-          <button type="submit" disabled={!validation.valid || !negativeValidation.valid || isGenerating || enhancingPrompt || isRateLimited} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-nexus-cyan/20 bg-gradient-to-r from-nexus-purple/80 via-indigo-500/80 to-cyan-500/75 px-4 text-xs font-medium text-white shadow-[0_8px_28px_rgba(99,102,241,.18)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45">
+          {negativePromptUnsupported && <p role="alert" className="mt-3 text-[10px] leading-4 text-amber-200">The selected provider does not accept a separate negative prompt. Clear it or choose a provider that supports negative prompts.</p>}
+          <button type="submit" disabled={!validation.valid || !negativeValidation.valid || negativePromptUnsupported || isGenerating || enhancingPrompt || isRateLimited} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-nexus-cyan/20 bg-gradient-to-r nexus-primary-button from-nexus-purple/80 via-indigo-500/80 to-cyan-500/75 px-4 text-xs font-medium text-white shadow-[0_8px_28px_rgba(99,102,241,.18)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45">
             {isGenerating ? <><LoaderCircle size={16} className="animate-spin" />Generating image...</> : <><WandSparkles size={16} />Generate image</>}
           </button>
           {studioState.error && <p role="alert" className="mt-3 rounded-lg border border-rose-400/15 bg-rose-400/[0.06] px-3 py-2.5 text-[11px] leading-5 text-rose-200">{studioState.error}</p>}
+          {image?.fallback_used && <p role="status" className="mt-3 rounded-lg border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2.5 text-[10px] leading-5 text-amber-100">Cloudflare could not complete this image because of a daily allocation, rate limit, or temporary capacity issue. OVHcloud SDXL generated it instead.</p>}
           {isRateLimited && <p role="status" aria-live="polite" className="mt-2 text-center text-[10px] text-amber-200/80">You can try again in {retryRemaining} {retryRemaining === 1 ? 'second' : 'seconds'}.</p>}
           {isGenerating && <p role="status" aria-live="polite" className="mt-3 text-center text-[10px] text-nexus-cyan/75">NEXUS is creating your image. This can take a little while.</p>}
           {!validation.valid && prompt.length > 0 && <p className="mt-3 text-[10px] text-rose-300">{validation.error}</p>}
@@ -310,9 +370,9 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
         <GlassCard className="relative flex min-w-0 flex-col overflow-hidden p-3 sm:p-5">
           <div className="mb-3 flex items-center justify-between gap-3 px-1">
             <div><h3 className="text-sm font-medium text-slate-100">Canvas</h3><p className="mt-1 text-[10px] text-slate-500">Generated visuals stay available while you explore NEXUS.</p></div>
-            {image && <span className="shrink-0 rounded-full border border-white/[0.07] bg-black/10 px-2.5 py-1.5 text-[9px] text-slate-500">{image.width} × {image.height}</span>}
+            {image && <span className="shrink-0 rounded-full border border-nexus-subtle bg-black/10 px-2.5 py-1.5 text-[9px] text-slate-500">{image.width} × {image.height}</span>}
           </div>
-          <div className="relative flex aspect-square w-full min-w-0 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/[0.07] bg-[#070914]">
+          <div className="relative flex aspect-square w-full min-w-0 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-nexus-subtle bg-nexus-background">
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(34,211,238,0.08),transparent_45%),radial-gradient(ellipse_at_70%_70%,rgba(139,92,246,0.09),transparent_52%)]" />
             <AnimatePresence mode="wait">
               {image ? (
@@ -321,13 +381,13 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
                 </motion.div>
               ) : (
                 <motion.div key="empty-canvas" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative z-10 mx-auto flex max-w-xs flex-col items-center px-6 py-12 text-center">
-                  <div className="relative mb-5 grid h-20 w-20 place-items-center rounded-[1.65rem] border border-nexus-cyan/15 bg-gradient-to-br from-nexus-cyan/[0.08] to-nexus-purple/[0.1] text-nexus-cyan shadow-[0_0_50px_rgba(99,102,241,.12)]"><span aria-hidden="true" className="absolute inset-2 rounded-[1.2rem] border border-white/[0.06]" /><ImageIcon size={29} strokeWidth={1.35} /></div>
+                  <div className="relative mb-5 grid h-20 w-20 place-items-center rounded-[1.65rem] border border-nexus-cyan/15 bg-gradient-to-br from-nexus-cyan/[0.08] to-nexus-purple/[0.1] text-nexus-cyan shadow-[0_0_50px_rgba(99,102,241,.12)]"><span aria-hidden="true" className="absolute inset-2 rounded-[1.2rem] border border-nexus-subtle" /><ImageIcon size={29} strokeWidth={1.35} /></div>
                   <p className="text-sm font-medium text-slate-300">Your next idea, visualized.</p>
                   <p className="mt-2 text-[11px] leading-5 text-slate-600">Write a prompt and generate an image. Your result will appear here.</p>
                 </motion.div>
               )}
             </AnimatePresence>
-            {isGenerating && image && <div role="status" aria-live="polite" className="absolute inset-x-4 top-4 z-20 flex items-center justify-center gap-2 rounded-lg border border-nexus-cyan/15 bg-[#080a17]/90 px-3 py-2 text-[10px] text-nexus-cyan backdrop-blur"><LoaderCircle size={14} className="animate-spin" />Creating a new image...</div>}
+            {isGenerating && image && <div role="status" aria-live="polite" className="absolute inset-x-4 top-4 z-20 flex items-center justify-center gap-2 rounded-lg border border-nexus-cyan/15 bg-nexus-sidebar/90 px-3 py-2 text-[10px] text-nexus-cyan backdrop-blur"><LoaderCircle size={14} className="animate-spin" />Creating a new image...</div>}
           </div>
           {image && <div className="mt-3 flex min-w-0 items-center justify-between gap-3 px-1">
             <p className="min-w-0 truncate text-[10px] text-slate-500" title={image.prompt}>{image.prompt}</p>
@@ -355,6 +415,8 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
       <AnimatePresence>
         {variationModalOpen && variationSource && <ImageVariationsDialog
           sourceImage={variationSource}
+          providerId={selectedProviderId}
+          supportsNegativePrompt={selectedImageProvider?.supportsNegativePrompt ?? true}
           status={variationStatus}
           variations={variationPrompts}
           error={variationError}

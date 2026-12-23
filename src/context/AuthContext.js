@@ -73,6 +73,7 @@ export function createAuthStateController(client, configurationError = null, cal
   let restorePromise = null
   let guestSignInPromise = null
   let signOutPromise = null
+  let profileUpdatePromise = null
   let passwordRecoveryPromise = null
   let passwordRecoveryActive = false
   let callbackProcessed = false
@@ -352,6 +353,33 @@ export function createAuthStateController(client, configurationError = null, cal
       signOutPromise = request.finally(() => { signOutPromise = null })
       return signOutPromise
     },
+    updateProfileName(value) {
+      const displayName = typeof value === 'string' ? value.trim() : ''
+      if (!displayName || displayName.length > 80 || /[\u0000-\u001f\u007f]/.test(displayName)) {
+        return Promise.resolve({ error: 'Enter a display name with 1 to 80 characters.' })
+      }
+      if (!state.session || !state.userId || typeof client?.auth?.updateUser !== 'function') {
+        return Promise.resolve({ error: 'Sign in to update your profile name.' })
+      }
+      if (profileUpdatePromise) return profileUpdatePromise
+      const originalUserId = state.userId
+      const request = (async () => {
+        try {
+          const { data, error } = await client.auth.updateUser({ data: { full_name: displayName } })
+          if (error) return { error: 'Your profile name could not be updated. Please try again.' }
+          if (state.userId !== originalUserId || data?.user?.id !== originalUserId) {
+            return { error: 'The account session changed. Please try again.' }
+          }
+          const nextSession = { ...state.session, user: data.user }
+          publish({ ...state, session: nextSession, user: data.user })
+          return { success: true, displayName }
+        } catch {
+          return { error: 'Your profile name could not be updated. Please try again.' }
+        }
+      })()
+      profileUpdatePromise = request.finally(() => { profileUpdatePromise = null })
+      return profileUpdatePromise
+    },
     completePasswordRecovery(password) {
       if (passwordRecoveryPromise) return passwordRecoveryPromise
       if (!passwordRecoveryActive || !state.session || state.isAnonymous !== false || typeof client?.auth?.updateUser !== 'function') {
@@ -488,6 +516,11 @@ export function AuthProvider({ children, client = supabase }) {
     return Promise.resolve({ error: 'Authentication is still initializing. Please try again.' })
   }, [])
 
+  const updateProfileName = useCallback((value) => {
+    if (controllerRef.current) return controllerRef.current.updateProfileName(value)
+    return Promise.resolve({ error: 'Authentication is still initializing. Please try again.' })
+  }, [])
+
   const completePasswordRecovery = useCallback((password) => {
     if (controllerRef.current) return controllerRef.current.completePasswordRecovery(password)
     return Promise.resolve({ error: 'Authentication is still initializing. Please try again.' })
@@ -509,7 +542,7 @@ export function AuthProvider({ children, client = supabase }) {
   }, [])
 
   return createElement(AuthContext.Provider, {
-    value: { ...authState, signInAsGuest, signOut, completePasswordRecovery, linkGoogleGuest, linkEmailGuest, setEmailGuestPassword },
+    value: { ...authState, signInAsGuest, signOut, updateProfileName, completePasswordRecovery, linkGoogleGuest, linkEmailGuest, setEmailGuestPassword },
   }, children)
 }
 

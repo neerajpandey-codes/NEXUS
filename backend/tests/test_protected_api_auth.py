@@ -15,11 +15,22 @@ from app.core import dependencies
 from app.core.config import settings
 from app.core.supabase_auth import InvalidSupabaseAccessTokenError, VerifiedUser
 from app.main import app
+from app.services.guest_chat_quota import GuestChatQuotaStore
+from app.services.pdf_extraction import ExtractedChunk, ExtractedPage, ExtractedPdf
 
 
 GUEST_ID = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 USER_ID = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
 TOKEN = "mock-access-token"
+
+
+@pytest.fixture(autouse=True)
+def isolated_guest_quota(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    monkeypatch.setattr(
+        chat_route,
+        "guest_chat_quota_store",
+        GuestChatQuotaStore(tmp_path / "protected-api-test.sqlite3"),
+    )
 
 
 def _request(endpoint: str, *, token: str | None = TOKEN) -> httpx.Response:
@@ -48,12 +59,16 @@ def _prepare_success_mocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mock,
     monkeypatch.setattr(dependencies, "verify_supabase_access_token", lambda _token: None)
     chat_call = Mock(return_value="A mocked answer.")
     enhance_call = Mock(return_value="A detailed forest scene.")
-    extract_call = Mock(return_value=("Extracted PDF text.", 1))
+    extract_call = Mock(return_value=ExtractedPdf(
+        "Extracted PDF text.", 1,
+        (ExtractedPage(1, "Extracted PDF text.", "selectable_text"),),
+        (ExtractedChunk("chunk-1", 1, "selectable_text", "Extracted PDF text."),),
+    ))
     monkeypatch.setattr(chat_route, "settings", replace(settings, gemini_api_key="test-key"))
     monkeypatch.setattr(images_route, "settings", replace(settings, gemini_api_key="test-key"))
-    monkeypatch.setattr(chat_route, "generate_gemini_reply", chat_call)
+    monkeypatch.setattr(chat_route, "generate_chat_reply", chat_call)
     monkeypatch.setattr(images_route, "enhance_image_prompt", enhance_call)
-    monkeypatch.setattr(documents_route, "extract_pdf_text", extract_call)
+    monkeypatch.setattr(documents_route, "extract_pdf_document", extract_call)
     return chat_call, enhance_call, extract_call
 
 

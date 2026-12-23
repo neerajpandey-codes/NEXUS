@@ -92,19 +92,39 @@ export async function loadUserAnalytics(userId, {
 }
 
 export function summarizeChatHistory(chatState) {
-  const conversations = Array.isArray(chatState?.conversations)
+  const allConversations = Array.isArray(chatState?.conversations)
     ? chatState.conversations.filter((conversation) => conversation && conversation.isDemo !== true)
     : []
-  const totalMessages = conversations.reduce((total, conversation) => total + (
-    Array.isArray(conversation.messages)
-      ? conversation.messages.filter((message) => (
-          message && message.isDemo !== true && message.isError !== true
-          && ['user', 'assistant'].includes(message.role)
-          && typeof message.content === 'string' && message.content.trim()
-        )).length
-      : 0
-  ), 0)
-  return { conversationCount: conversations.length, messageCount: totalMessages, conversations }
+  let successfulResponses = 0
+  let successfulUserMessages = 0
+  const conversations = allConversations.filter((conversation) => {
+    const messages = Array.isArray(conversation.messages) ? conversation.messages : []
+    let pendingUsers = 0
+    let hasSuccessfulResponse = false
+    for (const message of messages) {
+      if (message?.isDemo === true) continue
+      const validText = typeof message?.content === 'string' && message.content.trim()
+      if (message?.role === 'user' && !message.isError && validText) {
+        pendingUsers += 1
+      } else if (message?.role === 'assistant' && !message.isError && validText) {
+        successfulResponses += 1
+        hasSuccessfulResponse = true
+        if (pendingUsers > 0) {
+          successfulUserMessages += pendingUsers
+          pendingUsers = 0
+        }
+      } else if (message?.role === 'assistant' && message.isError) {
+        pendingUsers = 0
+      }
+    }
+    return hasSuccessfulResponse
+  })
+  return {
+    conversationCount: conversations.length,
+    successfulResponseCount: successfulResponses,
+    messageCount: successfulResponses + successfulUserMessages,
+    conversations,
+  }
 }
 
 export function getImageActivityTrend(images, rangeDays, now = new Date()) {

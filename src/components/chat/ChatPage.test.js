@@ -13,6 +13,8 @@ const vite = await createServer({
   appType: 'custom',
 })
 const { default: ChatPage } = await vite.ssrLoadModule('/src/components/chat/ChatPage.jsx')
+const { default: GuestChatQuotaGate } = await vite.ssrLoadModule('/src/components/chat/GuestChatQuotaGate.jsx')
+const { default: ChatComposer } = await vite.ssrLoadModule('/src/components/chat/ChatComposer.jsx')
 const { AuthContext } = await vite.ssrLoadModule('/src/context/AuthContext.js')
 const { SettingsPreferencesProvider } = await vite.ssrLoadModule('/src/hooks/useSettingsPreferences.js')
 
@@ -76,4 +78,43 @@ test('switching authenticated UUIDs renders only the selected user chat namespac
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else delete globalThis.localStorage
   }
+})
+
+test('chat identifies its model selector and never hardcodes Gemini as the active model', () => {
+  const markup = renderChat({ isLoading: false, isAuthenticated: true, userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' })
+  assert.match(markup, /aria-label="Chat model"/)
+  assert.match(markup, /Loading model registry/)
+  assert.doesNotMatch(markup, /NEXUS assistant[^<]*Gemini|Gemini responses may not always be accurate/)
+})
+
+test('guest quota gate provides a clear account-creation action without exposing identity', () => {
+  const markup = renderToStaticMarkup(createElement(GuestChatQuotaGate, {
+    limit: 10,
+    onNavigate: () => {},
+  }))
+
+  assert.match(markup, /Your 10 guest messages are used/)
+  assert.match(markup, /Create an account or sign in to keep chatting/)
+  assert.match(markup, /Sign in or create an account/)
+  assert.match(markup, /aria-labelledby="guest-chat-quota-title"/)
+})
+
+test('PDF composer shows OCR status, active document context, summary action and actionable errors', () => {
+  const markup = renderToStaticMarkup(createElement(ChatComposer, {
+    onSend: () => {},
+    onSummarize: () => {},
+    documents: [{
+      documentId: 'document-1', filename: 'scanned.pdf', pageCount: 4,
+      characterCount: 200, ocrPageCount: 2, unavailable: false,
+    }],
+    uploadProgress: { filename: 'pending.pdf', percent: 100 },
+    uploadError: 'OCR is not installed on this server.',
+  }))
+
+  assert.match(markup, /scanned\.pdf/)
+  assert.match(markup, /OCR · 2 pages/)
+  assert.match(markup, /Relevant passages from these PDFs are included with each message/)
+  assert.match(markup, /Summarize PDFs/)
+  assert.match(markup, /Extracting text and checking scanned pages/)
+  assert.match(markup, /role="alert"/)
 })

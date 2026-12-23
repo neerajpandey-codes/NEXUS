@@ -16,14 +16,15 @@ test('chat summary counts only real non-error messages from user-scoped history'
     { id: 'demo', isDemo: true, messages: [{ role: 'user', content: 'Demo' }] },
   ] })
   assert.equal(summary.conversationCount, 1)
+  assert.equal(summary.successfulResponseCount, 1)
   assert.equal(summary.messageCount, 2)
 })
 
 test('account switching requests chat and PDF data only under the requested UUID', async () => {
   const ownersRequested = []
   const chatByOwner = new Map([
-    [USER_A, { state: { conversations: [{ id: 'a', title: 'A chat', messages: [{ role: 'user', content: 'A' }] }] }, error: null }],
-    [USER_B, { state: { conversations: [{ id: 'b', title: 'B chat', messages: [] }] }, error: null }],
+    [USER_A, { state: { conversations: [{ id: 'a', title: 'A chat', messages: [{ role: 'user', content: 'A' }, { role: 'assistant', content: 'Answer A' }] }] }, error: null }],
+    [USER_B, { state: { conversations: [{ id: 'b', title: 'B chat', messages: [{ role: 'user', content: 'B' }, { role: 'assistant', content: 'Answer B' }] }] }, error: null }],
   ])
   const dependencies = {
     getChat: (userId) => { ownersRequested.push(['chat', userId]); return chatByOwner.get(userId) },
@@ -59,7 +60,7 @@ test('empty chat, PDF and image histories produce genuine zero counts and an emp
     getDocuments: async () => 0,
     getImages: async () => ({ total: 0, trendImages: [], recentImages: [] }),
   })
-  assert.deepEqual(summarizeChatHistory(data.chatState), { conversationCount: 0, messageCount: 0, conversations: [] })
+  assert.deepEqual(summarizeChatHistory(data.chatState), { conversationCount: 0, successfulResponseCount: 0, messageCount: 0, conversations: [] })
   assert.equal(data.documentCount, 0)
   assert.equal(data.imageAnalytics.total, 0)
   assert.equal(getImageActivityTrend([], 7, NOW).datedInRange, 0)

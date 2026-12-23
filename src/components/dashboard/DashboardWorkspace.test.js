@@ -28,7 +28,9 @@ test('Dashboard prompt UI has no canned response or simulated-response claim', (
     createElement(DashboardHero, { onNavigate: () => {}, onPromptLaunch: () => {} }),
   ))
 
-  assert.match(markup, /Opens your NEXUS AI Chat/)
+  assert.match(markup, /Opens your NEXUS AI Assistant/)
+  assert.match(markup, /Your day, organised/)
+  assert.match(markup, /Loading your tasks/)
   assert.doesNotMatch(markup, /responses are simulated|useful starting point|Thinking|Responded/)
 })
 
@@ -43,23 +45,25 @@ test('Dashboard activity provides loading, unauthenticated and empty states', ()
   assert.match(empty, /Start your first chat/)
 })
 
-test('Dashboard chart visibly identifies sample values as demo data', () => {
+test('Dashboard replaces sample activity with real image-generation trends and user-specific metrics', () => {
   const markup = renderToStaticMarkup(createElement(DashboardOverview, {
     userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     authLoading: false,
     onNavigate: () => {},
   }))
 
-  assert.match(markup, /Demo data/)
-  assert.match(markup, /Illustrative sample values, not account usage/)
+  assert.match(markup, /Image generations over time/)
+  assert.match(markup, /Same user-scoped sources as Analytics/)
+  assert.match(markup, /PDF documents stored/)
+  assert.match(markup, /Successful chat messages/)
+  assert.doesNotMatch(markup, /Demo data|Illustrative sample values/)
   assert.doesNotMatch(markup, /36\.5h|92\.4%|All online|engagement score/)
 })
 
-test('Provider panel reports unknown live status instead of claiming providers are online', () => {
-  const markup = renderToStaticMarkup(createElement(ModelStatusCard, { onNavigate: () => {} }))
+test('Provider panel does not imply healthy or live provider status before a server response', () => {
+  const markup = renderToStaticMarkup(createElement(ModelStatusCard, { onNavigate: () => {}, authenticated: false }))
 
-  assert.match(markup, /Live availability is not checked here/)
-  assert.match(markup, /Not verified live/)
-  assert.match(markup, /Status unknown/)
-  assert.doesNotMatch(markup, /All systems normal|ms<|Online/)
+  assert.match(markup, /No live checks/)
+  assert.match(markup, /Sign in or continue as a guest to view server configuration/)
+  assert.doesNotMatch(markup, /All systems normal|Online|Healthy/)
 })

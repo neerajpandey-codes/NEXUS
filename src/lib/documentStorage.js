@@ -1,5 +1,7 @@
+import { retrieveDocumentChunks } from './documentRetrieval.js'
+
 const DATABASE_NAME = 'nexus-chat-documents'
-const DATABASE_VERSION = 3
+const DATABASE_VERSION = 4
 const STORE_NAME = 'documents'
 const OWNER_CONVERSATION_INDEX = 'ownerConversation'
 const OWNER_INDEX = 'ownerUserId'
@@ -85,6 +87,11 @@ export function saveExtractedDocument(userId, conversationId, document, factory 
       pageCount: document.pageCount,
       characterCount: document.characterCount,
       extractedText: document.extractedText,
+      processingStatus: document.processingStatus ?? 'ready',
+      pages: Array.isArray(document.pages) ? document.pages : [],
+      chunks: Array.isArray(document.chunks)
+        ? document.chunks.map((chunk) => ({ ...chunk, documentId: document.documentId }))
+        : [],
     })
     await done
   })
@@ -104,7 +111,22 @@ export function loadConversationDocuments(userId, conversationId, factory = glob
       && record?.conversationId === conversationId
       && typeof record.documentId === 'string'
       && typeof record.extractedText === 'string'
-    ))
+      && (!record.chunks || Array.isArray(record.chunks))
+    )).map((record) => ({
+      ...record,
+      pages: Array.isArray(record.pages) ? record.pages.filter((page) => (
+        Number.isInteger(page?.pageNumber) && page.pageNumber > 0
+        && Number.isInteger(page.characterCount) && page.characterCount >= 0
+        && ['selectable_text', 'ocr', 'mixed', 'none'].includes(page.extractionMethod)
+      )) : [],
+      chunks: Array.isArray(record.chunks) ? record.chunks.filter((chunk) => (
+        chunk && typeof chunk.text === 'string' && chunk.text.trim()
+        && chunk.text.length <= 6000
+        && (!chunk.documentId || chunk.documentId === record.documentId)
+        && Number.isInteger(chunk.pageNumber) && chunk.pageNumber > 0
+        && ['selectable_text', 'ocr', 'mixed'].includes(chunk.extractionMethod)
+      )).map((chunk) => ({ ...chunk, documentId: record.documentId })) : [],
+    }))
   })
 }
 
@@ -127,6 +149,7 @@ export async function getConversationDocumentContext(
   conversationId,
   documentMetadata,
   factory = globalThis.indexedDB,
+  { query = null, maxTotalCharacters = 30_000 } = {},
 ) {
   const ownerUserId = requireUserId(userId)
   if (!documentMetadata.length) return []
@@ -141,17 +164,27 @@ export async function getConversationDocumentContext(
     throw new Error('Could not read this conversation\'s PDFs from browser storage. The message was not sent.')
   }
   const byId = new Map(storedDocuments.map((document) => [document.documentId, document]))
-  return documentMetadata.map((metadata) => {
+  const documents = documentMetadata.map((metadata) => {
     const document = byId.get(metadata.documentId)
     if (!document || !document.extractedText.trim()) {
       throw new Error(`Saved PDF "${metadata.filename}" is unavailable. The message was not sent.`)
     }
     return {
-      document_id: document.documentId,
+      documentId: document.documentId,
       filename: metadata.filename,
-      extracted_text: document.extractedText,
+      extractedText: document.extractedText,
+      pages: Array.isArray(document.pages) ? document.pages : [],
+      chunks: Array.isArray(document.chunks) ? document.chunks : [],
     }
   })
+  if (typeof query !== 'string') {
+    return documents.map((document) => ({
+      document_id: document.documentId,
+      filename: document.filename,
+      extracted_text: document.extractedText,
+    }))
+  }
+  return retrieveDocumentChunks(documents, query, { maxTotalCharacters })
 }
 
 export function deleteStoredDocument(userId, conversationId, documentId, factory = globalThis.indexedDB) {

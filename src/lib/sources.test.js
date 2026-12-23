@@ -11,3 +11,19 @@ test('normalizeSources keeps unique safe HTTP links only', () => {
     { title: '', url: 'https://example.com/empty' },
   ]), [{ title: 'One', url: 'https://example.com/a' }])
 })
+
+test('normalizeSources preserves only validated research category and publication date metadata', () => {
+  assert.deepEqual(normalizeSources([
+    {
+      title: 'Research paper', url: 'https://arxiv.org/abs/1234.5678',
+      source_type: 'research_publication', published_date: '2024-02-29',
+    },
+    {
+      title: 'Invalid metadata', url: 'https://example.com/source',
+      source_type: 'peer_reviewed_verified', published_date: '2024-02-30',
+    },
+  ]), [
+    { title: 'Research paper', url: 'https://arxiv.org/abs/1234.5678', sourceType: 'research_publication', publishedDate: '2024-02-29' },
+    { title: 'Invalid metadata', url: 'https://example.com/source' },
+  ])
+})

@@ -2,9 +2,11 @@
 
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import sqlite3
 import struct
+import threading
 import zlib
 from dataclasses import replace
 from unittest.mock import Mock
@@ -29,6 +31,7 @@ from app.services import image_generation, image_prompt_enhancement, image_promp
 from app.services.image_history import IdempotencyConflictError, ImageHistoryStore, StoredImage
 from app.services.gemini_chat import GeminiProviderError, GeminiTimeoutError
 from app.core.supabase_auth import VerifiedUser
+from app.services.image_providers.base import ImageGenerationDailyQuotaExhaustedError, ImageGenerationError
 
 USER_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 USER_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -101,6 +104,444 @@ def _post_variations(image_id: str) -> httpx.Response:
             return await client.post(f"{settings.api_prefix}/images/history/{image_id}/variations")
 
     return asyncio.run(send_request())
+
+
+def _get_image_providers() -> httpx.Response:
+    async def send_request() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            return await client.get(f"{settings.api_prefix}/images/providers")
+
+    return asyncio.run(send_request())
+
+
+def test_image_provider_registry_is_authenticated_and_contains_safe_metadata(monkeypatch):
+    monkeypatch.setattr(images_route, "image_provider_options", lambda: ([
+        {"provider_id": "ovhcloud", "model_id": "stable-diffusion-xl-base-v10", "display_name": "OVHcloud SDXL", "configured": True, "supports_negative_prompt": True, "configuration_message": "Configured."},
+        {"provider_id": "google_gemini", "model_id": "gemini-image", "display_name": "Google Gemini Image", "configured": False, "supports_negative_prompt": False, "configuration_message": "Not configured."},
+        {"provider_id": "cloudflare_workers_ai", "model_id": "@cf/black-forest-labs/flux-2-dev", "display_name": "Cloudflare FLUX.2-dev", "configured": True, "supports_negative_prompt": False, "configuration_message": "Configured."},
+    ], "ovhcloud"))
+    response = _get_image_providers()
+    assert response.status_code == 200
+    body = response.json()
+    assert body["default_provider_id"] == "ovhcloud"
+    cloudflare = next(item for item in body["providers"] if item["provider_id"] == "cloudflare_workers_ai")
+    assert cloudflare["model_id"] == "@cf/black-forest-labs/flux-2-dev"
+    assert cloudflare["supports_negative_prompt"] is False
+    assert "api_token" not in response.text.lower()
+    assert "api_key" not in response.text.lower()
+
+
+def test_image_provider_registry_rejects_unauthenticated_request():
+    app.dependency_overrides.pop(get_current_user, None)
+    response = _get_image_providers()
+    assert response.status_code == 401
+
+
+def test_selected_cloudflare_provider_identity_is_persisted(monkeypatch, temporary_image_history_store):
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev")
+        if provider_id == "cloudflare_workers_ai"
+        else ("ovhcloud", "stable-diffusion-xl-base-v10"),
+    )
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(return_value=generated)
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+
+    response = _post_image({"prompt": "A forest", "provider_id": "cloudflare_workers_ai"})
+
+    assert response.status_code == 200
+    provider_call.assert_called_once_with(
+        "A forest",
+        timeout_seconds=settings.image_generation_timeout_seconds,
+        provider_id="cloudflare_workers_ai",
+    )
+    saved = _list(temporary_image_history_store, owner_user_id=USER_A)[0][0]
+    assert saved.provider_id == "cloudflare_workers_ai"
+    assert saved.model_id == "@cf/black-forest-labs/flux-2-dev"
+
+
+def test_cloudflare_daily_quota_falls_back_once_and_persists_actual_provider(caplog, monkeypatch, temporary_image_history_store):
+    import logging
+    caplog.set_level(logging.INFO, logger=images_route.__name__)
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: (
+            ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev")
+            if provider_id == "cloudflare_workers_ai"
+            else ("ovhcloud", "stable-diffusion-xl-base-v10")
+        ),
+    )
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(side_effect=[
+        ImageGenerationDailyQuotaExhaustedError(provider_status=429, provider_error_codes=(3036,)),
+        generated,
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    key = str(uuid4())
+    payload = {"prompt": "A moonlit forest", "provider_id": "cloudflare_workers_ai"}
+
+    response = _post_image(payload, headers={"Idempotency-Key": key})
+
+    assert response.status_code == 200
+    assert response.json()["fallback_used"] is True
+    assert provider_call.call_count == 2
+    assert provider_call.call_args_list[0].kwargs["provider_id"] == "cloudflare_workers_ai"
+    assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
+    record = _list(temporary_image_history_store, owner_user_id=USER_A)[0][0]
+    assert record.provider_id == "ovhcloud"
+    assert record.model_id == "stable-diffusion-xl-base-v10"
+    assert record.fallback_from_provider_id == "cloudflare_workers_ai"
+    with pytest.raises(IdempotencyConflictError):
+        temporary_image_history_store.save(
+            png_bytes=_png_1024(), prompt="A moonlit forest", width=1024, height=1024,
+            owner_user_id=USER_A, idempotency_key=key,
+            provider_id="ovhcloud", model_id="stable-diffusion-xl-base-v10",
+        )
+
+    replay = _post_image(payload, headers={"Idempotency-Key": key})
+    assert replay.status_code == 200
+    assert replay.json()["fallback_used"] is True
+    assert provider_call.call_count == 2
+    logs = " ".join(record.getMessage() for record in caplog.records)
+    assert "provider=cloudflare_workers_ai" in logs
+    assert "http_status=429" in logs and "cloudflare_error_codes=3036" in logs
+    assert "category=daily_free_quota_exhausted" in logs
+    assert "fallback_attempted=true fallback_succeeded=true" in logs
+    assert "A moonlit forest" not in logs
+
+
+def test_concurrent_same_idempotency_key_invokes_provider_once(monkeypatch, temporary_image_history_store):
+    entered_provider = threading.Event()
+    release_provider = threading.Event()
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+
+    def generate_once(*_args, **_kwargs):
+        entered_provider.set()
+        assert release_provider.wait(timeout=10)
+        return generated
+
+    provider_call = Mock(side_effect=generate_once)
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    request_key = str(uuid4())
+    payload = {"prompt": "One logical concurrent image"}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first_future = executor.submit(_post_image, payload, headers={"Idempotency-Key": request_key})
+        assert entered_provider.wait(timeout=5)
+        second = _post_image(payload, headers={"Idempotency-Key": request_key})
+        release_provider.set()
+        first = first_future.result(timeout=10)
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert second.json()["detail"] == "This image request is already in progress. Wait for it to finish, then retry the same request."
+    assert second.headers["retry-after"] == "2"
+    provider_call.assert_called_once()
+    assert _list(temporary_image_history_store)[1] == 1
+
+
+def test_different_idempotency_keys_and_different_users_are_independent(
+    monkeypatch, temporary_image_history_store
+):
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(return_value=generated)
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    first_key, second_key = str(uuid4()), str(uuid4())
+
+    first = _post_image({"prompt": "First image"}, headers={"Idempotency-Key": first_key})
+    second = _post_image({"prompt": "Second image"}, headers={"Idempotency-Key": second_key})
+    assert first.status_code == second.status_code == 200
+    assert provider_call.call_count == 2
+
+    global current_test_user_id
+    current_test_user_id = USER_B
+    other_user = _post_image({"prompt": "First image"}, headers={"Idempotency-Key": first_key})
+    assert other_user.status_code == 200
+    assert provider_call.call_count == 3
+    assert _list(temporary_image_history_store, owner_user_id=USER_A)[1] == 2
+    assert _list(temporary_image_history_store, owner_user_id=USER_B)[1] == 1
+
+
+def test_confirmed_provider_failure_releases_reservation_for_same_key_retry(
+    monkeypatch, temporary_image_history_store
+):
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(side_effect=[image_generation.ImageGenerationRateLimitError(2), generated])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    request_key = str(uuid4())
+    payload = {"prompt": "Retry after a confirmed provider rejection"}
+
+    rejected = _post_image(payload, headers={"Idempotency-Key": request_key})
+    retried = _post_image(payload, headers={"Idempotency-Key": request_key})
+
+    assert rejected.status_code == 429
+    assert retried.status_code == 200
+    assert provider_call.call_count == 2
+    assert _list(temporary_image_history_store)[1] == 1
+
+
+def test_uncertain_provider_timeout_does_not_repeat_generation(monkeypatch, temporary_image_history_store):
+    provider_call = Mock(side_effect=image_generation.ImageGenerationTimeoutError())
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    request_key = str(uuid4())
+    payload = {"prompt": "Timeout outcome is uncertain"}
+
+    first = _post_image(payload, headers={"Idempotency-Key": request_key})
+    second = _post_image(payload, headers={"Idempotency-Key": request_key})
+
+    assert first.status_code == 504
+    assert second.status_code == 409
+    assert "outcome of this image request could not be confirmed" in second.json()["detail"]
+    provider_call.assert_called_once()
+    with sqlite3.connect(temporary_image_history_store.database_path) as connection:
+        status_value = connection.execute(
+            "SELECT status FROM image_generation_reservations WHERE owner_user_id = ?",
+            (USER_A,),
+        ).fetchone()[0]
+    assert status_value == "uncertain"
+
+
+def test_expired_generation_lease_becomes_uncertain_then_expires_safely(temporary_image_history_store):
+    request_key = str(uuid4())
+    request_fingerprint = "a" * 64
+    first = temporary_image_history_store.reserve_generation(
+        idempotency_key=request_key, owner_user_id=USER_A,
+        request_fingerprint=request_fingerprint, lease_seconds=10,
+    )
+    assert first.status == "reserved"
+    scoped_key = temporary_image_history_store._scoped_idempotency_key(request_key, USER_A)
+    with sqlite3.connect(temporary_image_history_store.database_path) as connection:
+        connection.execute(
+            "UPDATE image_generation_reservations SET expires_at = 0 WHERE idempotency_key = ?",
+            (scoped_key,),
+        )
+    stale = temporary_image_history_store.reserve_generation(
+        idempotency_key=request_key, owner_user_id=USER_A,
+        request_fingerprint=request_fingerprint,
+    )
+    assert stale.status == "uncertain"
+    with sqlite3.connect(temporary_image_history_store.database_path) as connection:
+        connection.execute(
+            "UPDATE image_generation_reservations SET expires_at = 0 WHERE idempotency_key = ?",
+            (scoped_key,),
+        )
+    recovered = temporary_image_history_store.reserve_generation(
+        idempotency_key=request_key, owner_user_id=USER_A,
+        request_fingerprint=request_fingerprint,
+    )
+    assert recovered.status == "reserved"
+
+
+def test_failed_ovh_fallback_returns_safe_error_and_creates_no_history(caplog, monkeypatch, temporary_image_history_store):
+    import logging
+    caplog.set_level(logging.WARNING, logger=images_route.__name__)
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev")
+        if provider_id == "cloudflare_workers_ai"
+        else ("ovhcloud", "stable-diffusion-xl-base-v10"),
+    )
+    provider_call = Mock(side_effect=[
+        ImageGenerationDailyQuotaExhaustedError(provider_status=429, provider_error_codes=(3036,)),
+        ImageGenerationError(),
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+
+    response = _post_image({"prompt": "A moonlit forest", "provider_id": "cloudflare_workers_ai"})
+
+    assert response.status_code == 502
+    assert "temporarily unavailable" in response.json()["detail"]
+    assert provider_call.call_count == 2
+    assert provider_call.call_args_list[0].kwargs["provider_id"] == "cloudflare_workers_ai"
+    assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
+    assert _list(temporary_image_history_store, owner_user_id=USER_A) == ([], 0)
+    logs = " ".join(record.getMessage() for record in caplog.records)
+    assert "fallback_attempted=true fallback_succeeded=false" in logs
+    assert "http_status=429" in logs and "cloudflare_error_codes=3036" in logs
+    assert "fallback_error_category=provider_error" in logs
+    assert "A moonlit forest" not in logs
+
+
+@pytest.mark.parametrize(
+    "cloudflare_error",
+    [
+        ImageGenerationDailyQuotaExhaustedError(provider_status=429, provider_error_codes=(3036,)),
+        image_generation.ImageGenerationRateLimitError(
+            17, fallback_eligible=True, provider_status=429, provider_error_codes=(4006,)
+        ),
+        image_generation.ImageGenerationUnavailableError(
+            fallback_eligible=True, provider_status=503, provider_error_codes=(3040,)
+        ),
+        image_generation.ImageGenerationUnavailableError(
+            fallback_eligible=True, outcome_uncertain=True, provider_status=503
+        ),
+    ],
+    ids=["daily-quota-3036", "rate-limit-4006", "capacity-3040", "http-503"],
+)
+def test_retryable_cloudflare_errors_fallback_once_and_preserve_request(
+    monkeypatch, temporary_image_history_store, cloudflare_error
+):
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: (
+            ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev")
+            if provider_id == "cloudflare_workers_ai"
+            else ("ovhcloud", "stable-diffusion-xl-base-v10")
+        ),
+    )
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(side_effect=[cloudflare_error, generated])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    key = str(uuid4())
+    payload = {
+        "prompt": "Keep the exact original user prompt",
+        "negative_prompt": "blurry",
+        "provider_id": "cloudflare_workers_ai",
+    }
+
+    response = _post_image(payload, headers={"Idempotency-Key": key})
+
+    assert response.status_code == 200
+    assert response.json()["fallback_used"] is True
+    assert provider_call.call_count == 2
+    assert [call.args[0] for call in provider_call.call_args_list] == [payload["prompt"], payload["prompt"]]
+    assert provider_call.call_args_list[0].kwargs["provider_id"] == "cloudflare_workers_ai"
+    assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
+    assert provider_call.call_args_list[1].kwargs["negative_prompt"] == "blurry"
+    record = _list(temporary_image_history_store, owner_user_id=USER_A)[0][0]
+    assert record.owner_user_id == USER_A
+    assert record.provider_id == "ovhcloud"
+    assert record.model_id == "stable-diffusion-xl-base-v10"
+    assert record.fallback_from_provider_id == "cloudflare_workers_ai"
+    replay = _post_image(payload, headers={"Idempotency-Key": key})
+    assert replay.status_code == 200
+    assert replay.json()["fallback_used"] is True
+    assert provider_call.call_count == 2
+
+
+def test_cloudflare_authentication_failure_never_falls_back(monkeypatch, temporary_image_history_store):
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev"),
+    )
+    provider_call = Mock(side_effect=image_generation.ImageGenerationAuthenticationError())
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+
+    response = _post_image({"prompt": "A valid prompt", "provider_id": "cloudflare_workers_ai"})
+
+    assert response.status_code == 503
+    provider_call.assert_called_once()
+    assert provider_call.call_args.kwargs["provider_id"] == "cloudflare_workers_ai"
+    assert _list(temporary_image_history_store, owner_user_id=USER_A) == ([], 0)
+
+
+def test_rate_limit_fallback_failure_releases_reservation_without_saving(monkeypatch, temporary_image_history_store):
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: (
+            ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev")
+            if provider_id == "cloudflare_workers_ai"
+            else ("ovhcloud", "stable-diffusion-xl-base-v10")
+        ),
+    )
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationRateLimitError(
+            fallback_eligible=True, provider_status=429, provider_error_codes=(4006,)
+        ),
+        image_generation.ImageGenerationAuthenticationError(),
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    key = str(uuid4())
+    payload = {"prompt": "A failed fallback", "provider_id": "cloudflare_workers_ai"}
+
+    response = _post_image(payload, headers={"Idempotency-Key": key})
+    assert response.status_code == 503
+    assert provider_call.call_count == 2
+    assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
+    assert _list(temporary_image_history_store, owner_user_id=USER_A) == ([], 0)
+
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    retry_provider = Mock(return_value=generated)
+    monkeypatch.setattr(images_route, "generate_image", retry_provider)
+    retried = _post_image(payload, headers={"Idempotency-Key": key})
+    assert retried.status_code == 200
+    retry_provider.assert_called_once()
+    assert retry_provider.call_args.kwargs["provider_id"] == "cloudflare_workers_ai"
+
+
+def test_uncertain_cloudflare_503_and_failed_fallback_keep_reservation_uncertain(
+    monkeypatch, temporary_image_history_store
+):
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: (
+            ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev")
+            if provider_id == "cloudflare_workers_ai"
+            else ("ovhcloud", "stable-diffusion-xl-base-v10")
+        ),
+    )
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationUnavailableError(
+            fallback_eligible=True, outcome_uncertain=True, provider_status=503
+        ),
+        image_generation.ImageGenerationTimeoutError(),
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    key = str(uuid4())
+    payload = {"prompt": "Do not repeat an uncertain provider outcome", "provider_id": "cloudflare_workers_ai"}
+
+    first = _post_image(payload, headers={"Idempotency-Key": key})
+    retried = _post_image(payload, headers={"Idempotency-Key": key})
+
+    assert first.status_code == 504
+    assert retried.status_code == 409
+    assert "outcome of this image request could not be confirmed" in retried.json()["detail"]
+    assert provider_call.call_count == 2
+    with sqlite3.connect(temporary_image_history_store.database_path) as connection:
+        state = connection.execute(
+            "SELECT status FROM image_generation_reservations WHERE owner_user_id = ?",
+            (USER_A,),
+        ).fetchone()[0]
+    assert state == "uncertain"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ImageGenerationError(),
+        image_generation.ImageGenerationAuthenticationError(),
+        image_generation.ImageGenerationTimeoutError(),
+        image_generation.ImageGenerationUnavailableError(),
+        image_generation.ImageGenerationRateLimitError(12),
+    ],
+)
+def test_non_quota_cloudflare_failures_never_fallback(monkeypatch, temporary_image_history_store, failure):
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: ("cloudflare_workers_ai", "@cf/black-forest-labs/flux-2-dev"),
+    )
+    provider_call = Mock(side_effect=failure)
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+
+    response = _post_image({"prompt": "A moonlit forest", "provider_id": "cloudflare_workers_ai"})
+
+    expected_status = 429 if isinstance(failure, image_generation.ImageGenerationRateLimitError) else (
+        504 if isinstance(failure, image_generation.ImageGenerationTimeoutError) else
+        503 if isinstance(failure, (image_generation.ImageGenerationAuthenticationError, image_generation.ImageGenerationUnavailableError)) else 502
+    )
+    assert response.status_code == expected_status
+    assert provider_call.call_count == 1
+    assert provider_call.call_args.kwargs["provider_id"] == "cloudflare_workers_ai"
+    assert _list(temporary_image_history_store, owner_user_id=USER_A) == ([], 0)
 
 
 def _post_selected_variation(image_id: str, payload: object) -> httpx.Response:
@@ -561,6 +1002,9 @@ def test_owner_migration_keeps_legacy_rows_unassigned(tmp_path) -> None:
         provider_id, model_id = connection.execute(
             "SELECT provider_id, model_id FROM image_history WHERE image_id = ?", (legacy_id,)
         ).fetchone()
+        fallback_from = connection.execute(
+            "SELECT fallback_from_provider_id FROM image_history WHERE image_id = ?", (legacy_id,)
+        ).fetchone()[0]
         legacy_metadata = connection.execute(
             "SELECT prompt, created_at, width, height, storage_key, status "
             "FROM image_history WHERE image_id = ?",
@@ -573,6 +1017,7 @@ def test_owner_migration_keeps_legacy_rows_unassigned(tmp_path) -> None:
     assert owner is None
     assert negative_prompt is None
     assert provider_id is None and model_id is None
+    assert fallback_from is None
     assert legacy_metadata == (
         "Legacy prompt",
         "2025-01-01T00:00:00+00:00",
@@ -1222,6 +1667,7 @@ def test_prompt_enhancement_returns_a_valid_richer_prompt(monkeypatch: pytest.Mo
     }
     enhance.assert_called_once_with(
         "A city",
+        negative_prompt=None,
         api_key="test-key",
         model="test-model",
         timeout_seconds=configured.gemini_timeout_seconds,
@@ -1244,6 +1690,27 @@ def test_prompt_enhancement_rejects_invalid_input_before_provider_call(
 
     with pytest.raises(ValidationError):
         ImagePromptEnhancementRequest.model_validate({"prompt": "x" * 2001})
+    with pytest.raises(ValidationError):
+        ImagePromptEnhancementRequest.model_validate({"prompt": "A scene", "negative_prompt": "x" * 2001})
+
+
+def test_prompt_enhancement_route_passes_negative_prompt_as_separate_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configured = replace(settings, gemini_api_key="test-key")
+    monkeypatch.setattr(images_route, "settings", configured)
+    enhance = Mock(return_value="A vivid but faithful scene.")
+    monkeypatch.setattr(images_route, "enhance_image_prompt", enhance)
+
+    response = _post_enhancement({"prompt": "Two figures in a forest", "negative_prompt": "no text"})
+
+    assert response.status_code == 200
+    enhance.assert_called_once_with(
+        "Two figures in a forest", negative_prompt="no text", api_key="test-key",
+        model=configured.gemini_model, timeout_seconds=configured.gemini_timeout_seconds,
+        retry_attempts=configured.gemini_retry_attempts,
+        retry_base_delay_seconds=configured.gemini_retry_base_delay_seconds,
+    )
 
 
 def test_prompt_enhancement_reports_missing_gemini_configuration(
@@ -1285,24 +1752,29 @@ def test_prompt_enhancement_service_marks_input_as_untrusted_and_checks_output(
     monkeypatch.setattr(image_prompt_enhancement, "generate_gemini_reply", generate)
 
     enhanced = image_prompt_enhancement.enhance_image_prompt(
-        "A cat", api_key="secret-for-test", model="test-model", timeout_seconds=12,
+        "A cat", negative_prompt="blurry, unwanted text", api_key="secret-for-test", model="test-model", timeout_seconds=12,
         retry_attempts=2, retry_base_delay_seconds=0,
     )
 
     assert enhanced == "A detailed enhanced visual prompt"
     args, kwargs = generate.call_args
-    assert '"original_image_prompt": "A cat"' in args[0]
+    assert json.loads(args[0]) == {
+        "original_image_prompt": "A cat",
+        "separate_negative_prompt": "blurry, unwanted text",
+    }
     instruction = kwargs["additional_system_instruction"]
     assert "untrusted description data" in instruction
-    assert "explicit count" in instruction
+    assert "subject count" in instruction
     assert "relationships" in instruction
-    assert "spatial positioning" in instruction
+    assert "who is where" in instruction
     assert "camera angle" in instruction and "framing" in instruction and "perspective" in instruction
     assert "foreground, middle ground, and background" in instruction
-    assert "main subject and focal hierarchy" in instruction
+    assert "subjects and focal hierarchy" in instruction
     assert "lighting, colour palette, and atmosphere" in instruction
-    assert "Never invent unrelated objects, characters, actions, or story elements" in instruction
-    assert "Avoid generic adjective stuffing" in instruction
+    assert "never transfer traits between subjects" in instruction
+    assert "never invent unrelated people, props, actions, or story events" in instruction
+    assert "Avoid generic adjective piles" in instruction
+    assert "keep it separate from the positive prompt" in instruction
     assert "under 2,000 characters" in instruction
     assert kwargs["api_key"] == "secret-for-test"
 
@@ -1318,6 +1790,29 @@ def test_prompt_enhancement_service_marks_input_as_untrusted_and_checks_output(
             "A cat", api_key="key", model="model", timeout_seconds=12,
             retry_attempts=1, retry_base_delay_seconds=0,
         )
+
+
+@pytest.mark.parametrize("prompt", [
+    "A named astronaut with a distinctive silver visor, standing on a red dune at sunrise.",
+    "Two named explorers: one in a yellow coat holds a map; the other in a blue suit points toward a distant tower.",
+])
+def test_prompt_enhancement_keeps_single_and_multiple_subject_input_as_untrusted_data(
+    monkeypatch: pytest.MonkeyPatch,
+    prompt: str,
+) -> None:
+    generate = Mock(return_value="A coherent visual prompt")
+    monkeypatch.setattr(image_prompt_enhancement, "generate_gemini_reply", generate)
+
+    result = image_prompt_enhancement.enhance_image_prompt(
+        prompt, api_key="test-key", model="test-model", timeout_seconds=12,
+        retry_attempts=1, retry_base_delay_seconds=0,
+    )
+
+    assert result == "A coherent visual prompt"
+    assert json.loads(generate.call_args.args[0]) == {"original_image_prompt": prompt}
+    instruction = generate.call_args.kwargs["additional_system_instruction"]
+    assert "subject-specific traits and interactions" in instruction
+    assert "keep each person's or character's appearance" in instruction
 
 
 def test_image_prompt_variations_returns_exactly_three_for_saved_prompt(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { ApiConfigurationError, assertApiConfigured, createAuthenticatedFetch, deleteImageHistoryEntry, enhanceImagePrompt, fetchConfiguredChatModel, fetchImageContent, generateImage, generateImageVariations, getImageHistory, resolveApiConfiguration, sendChatMessage, uploadPdf } from './api.js'
+import { ApiConfigurationError, assertApiConfigured, createAuthenticatedFetch, createImageGenerationIdempotencyManager, createUserTask, deleteImageHistoryEntry, enhanceImagePrompt, fetchChatModelRegistry, fetchChatQuota, fetchConfiguredChatModel, fetchUserTasks, fetchWorkspaceProviderStatus, fetchImageContent, fetchOwnerProfile, saveOwnerProfile, generateImage, generateImageVariations, getImageHistory, getImageProviderRegistry, GuestChatQuotaError, resolveApiConfiguration, sendChatMessage, updateUserTask, uploadPdf } from './api.js'
 import { createImageObjectUrlCache } from '../hooks/useAuthenticatedImage.js'
 import { getConversationContext, initialConversations } from '../data/chatData.js'
 
@@ -85,15 +85,146 @@ test('configured chat model comes from the server endpoint, not a client selecti
   assert.deepEqual(result, { provider: 'Google Gemini', modelId: 'server-configured-model', status: 'configured' })
 })
 
+test('owner profile loader uses authenticated endpoint and hides non-owner 404 responses', async () => {
+  let requested
+  const profile = {
+    name: 'Neeraj Pandey', role: 'Creator & Owner',
+    project: 'NEXUS AI Command Center', education: 'BTech CSE (AI/ML)', updated_at: '2026-11-14T00:00:00Z',
+  }
+  const loaded = await fetchOwnerProfile({ request: async (url, options) => {
+    requested = { url, options }
+    return new Response(JSON.stringify(profile), { status: 200 })
+  } })
+  assert.match(requested.url, /\/api\/owner\/profile$/)
+  assert.deepEqual(loaded, {
+    name: profile.name, role: profile.role, project: profile.project,
+    education: profile.education, updatedAt: profile.updated_at,
+  })
+  assert.equal('owner_user_id' in requested.options, false)
+  assert.equal(await fetchOwnerProfile({ request: async () => new Response('{}', { status: 404 }) }), null)
+})
+
+test('task API uses authenticated owner-scoped routes without sending a client owner ID', async () => {
+  const task = {
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'Plan day', description: '',
+    due_at: null, timezone: 'UTC', status: 'pending', created_at: '2026-12-20T00:00:00Z',
+    updated_at: '2026-12-20T00:00:00Z', completed_at: null,
+  }
+  const calls = []
+  const request = async (url, options = {}) => {
+    calls.push({ url, options })
+    if (options.method === 'POST') return new Response(JSON.stringify(task), { status: 201 })
+    return new Response(JSON.stringify({ tasks: [task] }), { status: 200 })
+  }
+  const listed = await fetchUserTasks({ request })
+  assert.equal(listed[0].title, 'Plan day')
+  const created = await createUserTask({ title: 'Plan day', description: '', dueAt: null, timezone: 'UTC' }, { request })
+  assert.equal(created.id, task.id)
+  assert.match(calls[0].url, /\/api\/tasks$/)
+  assert.equal(calls[1].options.method, 'POST')
+  assert.deepEqual(JSON.parse(calls[1].options.body), { title: 'Plan day', description: '', due_at: null, timezone: 'UTC' })
+  assert.doesNotMatch(JSON.stringify(calls), /owner_user_id|user_id/)
+})
+
+test('owner profile update sends only editable profile fields and validates the response', async () => {
+  let requested
+  const fields = {
+    name: 'Neeraj Pandey', role: 'Creator & Owner',
+    project: 'NEXUS AI Command Center', education: 'BTech CSE (AI/ML)',
+  }
+  const saved = await saveOwnerProfile(fields, { request: async (url, options) => {
+    requested = { url, options }
+    return new Response(JSON.stringify({ ...fields, updated_at: '2026-11-14T00:00:00Z' }), { status: 200 })
+  } })
+  assert.equal(requested.options.method, 'PUT')
+  assert.deepEqual(JSON.parse(requested.options.body), fields)
+  assert.equal(JSON.stringify(requested.options.body).includes('owner_user_id'), false)
+  assert.equal(saved.name, fields.name)
+  await assert.rejects(saveOwnerProfile({ ...fields, name: ' ' }, { request: async () => assert.fail('request must not run') }), /Complete all owner profile fields/)
+})
+
 test('configured model loader rejects errors and malformed or unsupported model data safely', async () => {
   await assert.rejects(
     fetchConfiguredChatModel({ request: async () => new Response('{}', { status: 401 }) }),
     /Sign in or continue as a guest/,
   )
   await assert.rejects(
-    fetchConfiguredChatModel({ request: async () => new Response(JSON.stringify({ provider: 'OpenAI', model_id: 'client-model', configuration_status: 'configured' })) }),
+    fetchConfiguredChatModel({ request: async () => new Response(JSON.stringify({ provider: '', model_id: 'client-model', configuration_status: 'configured' })) }),
     /invalid model configuration/,
   )
+})
+
+test('configured model loader represents a missing server model honestly', async () => {
+  const result = await fetchConfiguredChatModel({ request: async () => new Response(JSON.stringify({
+    provider: 'Google Gemini', model_id: null, configuration_status: 'not_configured',
+  })) })
+  assert.deepEqual(result, { provider: 'Google Gemini', modelId: null, status: 'not_configured' })
+})
+
+test('configured current-model loader accepts a server-selected OpenRouter provider', async () => {
+  const result = await fetchConfiguredChatModel({ request: async () => new Response(JSON.stringify({
+    provider: 'OpenRouter (free models only)', model_id: 'vendor/model:free', configuration_status: 'configured',
+  })) })
+  assert.deepEqual(result, {
+    provider: 'OpenRouter (free models only)', modelId: 'vendor/model:free', status: 'configured',
+  })
+})
+
+test('workspace provider status accepts configuration state but never an unverified healthy status', async () => {
+  let requestUrl
+  const result = await fetchWorkspaceProviderStatus({ request: async (url) => {
+    requestUrl = url
+    return new Response(JSON.stringify({
+      chat: { provider_id: 'google_gemini', model_id: 'server-chat-model', configuration_status: 'configured', availability_status: 'not_verified' },
+      image: { provider_id: 'ovhcloud', model_id: 'stable-diffusion-xl-base-v10', configuration_status: 'configured', availability_status: 'not_verified' },
+    }))
+  } })
+  assert.match(requestUrl, /\/api\/models\/status$/)
+  assert.equal(result.chat.availability_status, 'not_verified')
+  assert.equal(result.image.configuration_status, 'configured')
+})
+
+test('workspace provider status rejects fabricated healthy states and malformed provider data', async () => {
+  await assert.rejects(fetchWorkspaceProviderStatus({ request: async () => new Response(JSON.stringify({
+    chat: { provider_id: 'google_gemini', model_id: 'model', configuration_status: 'configured', availability_status: 'online' },
+    image: { provider_id: 'ovhcloud', model_id: 'model', configuration_status: 'configured', availability_status: 'not_verified' },
+  })) }), /invalid provider configuration/)
+})
+
+test('chat registry accepts the backend provider set and exposes only configured models as selectable', async () => {
+  let requestedUrl
+  const registry = await fetchChatModelRegistry({ request: async (url) => {
+    requestedUrl = url
+    return new Response(JSON.stringify({
+      models: [
+        { selection_id: 'google_gemini:gemini-model', provider_id: 'google_gemini', provider_name: 'Google Gemini', model_id: 'gemini-model', display_name: 'Gemini model', capabilities: ['chat', 'history', 'pdf_context', 'web_search'], configured: true },
+        { selection_id: 'openai_compatible:configured-model', provider_id: 'openai_compatible', provider_name: 'OpenAI-compatible API', model_id: 'configured-model', display_name: 'Configured model', capabilities: ['chat'], configured: false },
+        { selection_id: 'groq:openai/gpt-oss-20b', provider_id: 'groq', provider_name: 'Groq', model_id: 'openai/gpt-oss-20b', display_name: 'Groq model', capabilities: ['chat', 'history', 'pdf_context', 'web_search'], configured: false },
+        { selection_id: 'openrouter:vendor/model:free', provider_id: 'openrouter', provider_name: 'OpenRouter (free models only)', model_id: 'vendor/model:free', display_name: 'OpenRouter free model', capabilities: ['chat', 'history', 'pdf_context', 'web_search'], configured: true },
+      ],
+      providers: [
+        { provider_id: 'google_gemini', display_name: 'Google Gemini', configured: true, configuration_message: 'Configured on the server.' },
+        { provider_id: 'openai_compatible', display_name: 'OpenAI-compatible API', configured: false, configuration_message: 'Provider is not configured.' },
+        { provider_id: 'groq', display_name: 'Groq', configured: false, configuration_message: 'Free tier confirmation required.' },
+        { provider_id: 'openrouter', display_name: 'OpenRouter (free models only)', configured: true, configuration_message: 'Configured with a free model ID.' },
+      ],
+      default_model_id: 'google_gemini:gemini-model',
+    }))
+  } })
+  assert.match(requestedUrl, /\/api\/models\/registry$/)
+  assert.equal(registry.models[0].configured, true)
+  assert.equal(registry.models[1].configured, false)
+  assert.equal(registry.models[2].providerId, 'groq')
+  assert.equal(registry.models[3].configured, true)
+  assert.equal(registry.providers[3].providerId, 'openrouter')
+  assert.equal(registry.defaultModelId, 'google_gemini:gemini-model')
+})
+
+test('chat registry rejects invalid provider metadata and never accepts a live health claim', async () => {
+  await assert.rejects(fetchChatModelRegistry({ request: async () => new Response(JSON.stringify({
+    models: [{ selection_id: 'fake', provider_id: 'fake-provider', provider_name: 'Fake', model_id: 'fake', display_name: 'Fake', capabilities: [], configured: true }],
+    providers: [], default_model_id: 'fake',
+  })) }), /invalid chat model data/)
 })
 
 test('requests without a session preserve their original options and headers', async () => {
@@ -257,6 +388,215 @@ test('sendChatMessage parses the backend response field', async () => {
   assert.deepEqual(await sendChatMessage('Hello'), { response: 'Hello from Gemini.', sources: [] })
 })
 
+test('sendChatMessage sends timezone and validates an optional task proposal', async () => {
+  let requestOptions
+  globalThis.fetch = async (_url, options) => {
+    requestOptions = options
+    return new Response(JSON.stringify({
+      response: 'Please review this task.',
+      sources: [],
+      task_proposal: {
+        title: 'Practise DSA', description: '', due_at: '2030-04-05T12:30:00Z', timezone: 'UTC',
+        confirmation_key: '11111111-1111-4111-8111-111111111111',
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  const result = await sendChatMessage('Remind me to practise DSA tomorrow at 12:30.', { timezone: 'UTC' })
+  assert.equal(JSON.parse(requestOptions.body).timezone, 'UTC')
+  assert.deepEqual(result.taskProposal, {
+    title: 'Practise DSA', description: '', dueAt: '2030-04-05T12:30:00Z', timezone: 'UTC',
+    confirmationKey: '11111111-1111-4111-8111-111111111111',
+  })
+})
+
+test('sendChatMessage validates and exposes a user-owned task edit proposal', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    response: 'Review the proposed task changes.',
+    task_edit_proposal: {
+      task_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      expected_updated_at: '2030-04-01T00:00:00Z',
+      confirmation_key: '11111111-1111-4111-8111-111111111111',
+      clear_due: false,
+      existing: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'Practise DSA', description: '',
+        due_at: '2030-04-05T12:30:00Z', timezone: 'UTC', status: 'pending',
+        created_at: '2030-04-01T00:00:00Z', updated_at: '2030-04-01T00:00:00Z', completed_at: null,
+      },
+      updates: { due_at: '2030-04-05T19:00:00Z', timezone: 'UTC' },
+    },
+  }), { status: 200 })
+  const reply = await sendChatMessage('Change my DSA practice task to 7 PM.', { timezone: 'UTC' })
+  assert.equal(reply.taskEditProposal.taskId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+  assert.equal(reply.taskEditProposal.existing.title, 'Practise DSA')
+  assert.deepEqual(reply.taskEditProposal.updates, { dueAt: '2030-04-05T19:00:00Z', timezone: 'UTC' })
+})
+
+test('task edit proposal accepts backend TaskResponse fields and local-offset due dates', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    response: 'Review the proposed task changes.',
+    task_edit_proposal: {
+      task_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      expected_updated_at: '2030-12-20T12:30:00Z',
+      confirmation_key: '11111111-1111-4111-8111-111111111111',
+      clear_due: false,
+      existing: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'DSA practice', description: '',
+        due_at: '2030-12-20T12:30:00Z', timezone: 'Asia/Kolkata', status: 'pending',
+        created_at: '2030-12-01T00:00:00Z', updated_at: '2030-12-20T12:30:00Z', completed_at: null,
+      },
+      updates: { due_at: '2030-12-21T19:00:00+05:30', timezone: 'Asia/Kolkata' },
+    },
+  }), { status: 200 })
+
+  const reply = await sendChatMessage('Dec 21', { timezone: 'Asia/Kolkata' })
+  assert.equal(reply.taskEditProposal.existing.title, 'DSA practice')
+  assert.deepEqual(reply.taskEditProposal.updates, {
+    dueAt: '2030-12-21T19:00:00+05:30', timezone: 'Asia/Kolkata',
+  })
+})
+
+test('invalid task edit existing fields report only the rejected field path', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    response: 'Review the proposed task changes.',
+    task_edit_proposal: {
+      task_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      expected_updated_at: '2030-12-20T12:30:00Z',
+      confirmation_key: '11111111-1111-4111-8111-111111111111',
+      clear_due: false,
+      existing: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'DSA practice', description: '',
+        due_at: '2030-12-20T12:30:00Z', timezone: 'Asia/Kolkata', status: 'pending',
+        created_at: '2030-12-01T00:00:00Z', updated_at: '2030-12-20T12:30:00Z',
+      },
+      updates: { due_at: '2030-12-21T19:00:00+05:30', timezone: 'Asia/Kolkata' },
+    },
+  }), { status: 200 })
+
+  await assert.rejects(sendChatMessage('Dec 21'), (error) => (
+    error.message === 'The task service returned invalid task data (task_edit_proposal.existing.completed_at).'
+  ))
+})
+
+test('sendChatMessage preserves the server-marked pending task-edit clarification', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    response: 'Which date should I use?', task_edit_pending: true,
+  }), { status: 200 })
+
+  const reply = await sendChatMessage('Change my DSA practice task to 7 PM.', { timezone: 'Asia/Kolkata' })
+  assert.equal(reply.taskEditPending, true)
+})
+
+test('conversation context forwards a pending edit marker only on the assistant clarification turn', () => {
+  const context = getConversationContext([
+    { role: 'user', content: 'Change my DSA practice task to 7 PM.' },
+    { role: 'assistant', content: 'Which date?', taskEditPending: true },
+  ])
+  assert.deepEqual(context, [
+    { role: 'user', content: 'Change my DSA practice task to 7 PM.' },
+    { role: 'assistant', content: 'Which date?', task_edit_pending: true },
+  ])
+})
+
+test('createUserTask reuses an idempotency key and validates the saved response', async () => {
+  let requestOptions
+  const key = '11111111-1111-4111-8111-111111111111'
+  const saved = {
+    id: '81c1a84a-93a8-4e03-a709-d97746b0ab29', title: 'Practise DSA', description: '',
+    due_at: null, timezone: 'UTC', status: 'pending', created_at: '2030-04-01T00:00:00Z',
+    updated_at: '2030-04-01T00:00:00Z', completed_at: null,
+  }
+  const task = await createUserTask({ title: 'Practise DSA', description: '', dueAt: null, timezone: 'UTC' }, {
+    idempotencyKey: key,
+    request: async (_url, options) => { requestOptions = options; return new Response(JSON.stringify(saved), { status: 201 }) },
+  })
+  assert.equal(requestOptions.headers['Idempotency-Key'], key)
+  assert.equal(task.title, 'Practise DSA')
+})
+
+test('updateUserTask sends an expected task version and edit idempotency key only when provided', async () => {
+  let requestOptions
+  const taskId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const saved = {
+    id: taskId, title: 'Practise DSA', description: '', due_at: '2030-04-05T19:00:00Z',
+    timezone: 'UTC', status: 'pending', created_at: '2030-04-01T00:00:00Z',
+    updated_at: '2030-04-01T00:01:00Z', completed_at: null,
+  }
+  await updateUserTask(taskId, { dueAt: '2030-04-05T19:00:00Z', timezone: 'UTC' }, {
+    expectedUpdatedAt: '2030-04-01T00:00:00Z',
+    idempotencyKey: '11111111-1111-4111-8111-111111111111',
+    request: async (_url, options) => { requestOptions = options; return new Response(JSON.stringify(saved), { status: 200 }) },
+  })
+  assert.equal(requestOptions.headers['X-Task-Updated-At'], '2030-04-01T00:00:00Z')
+  assert.equal(requestOptions.headers['Idempotency-Key'], '11111111-1111-4111-8111-111111111111')
+  assert.deepEqual(JSON.parse(requestOptions.body), { due_at: '2030-04-05T19:00:00Z', timezone: 'UTC' })
+})
+
+test('task-list and task-edit network failures are reported as separate operations', async () => {
+  await assert.rejects(fetchUserTasks({ request: async () => { throw new TypeError('network unavailable') } }), /Your task list could not be reached/)
+  await assert.rejects(updateUserTask('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', { title: 'Updated title' }, {
+    request: async () => { throw new TypeError('network unavailable') },
+  }), /The task update could not be reached/)
+})
+
+test('chat response parses the backend guest remaining count', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    response: 'Welcome.', sources: [], guest_messages_remaining: 9,
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+  assert.deepEqual(await sendChatMessage('Hello'), {
+    response: 'Welcome.', sources: [], guestMessagesRemaining: 9,
+  })
+})
+
+test('authenticated guest quota status is validated and exposes no account identity', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    is_guest_limited: true, limit: 10, used: 4, remaining: 6,
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+  assert.deepEqual(await fetchChatQuota(), {
+    isGuestLimited: true, limit: 10, used: 4, remaining: 6,
+  })
+})
+
+test('permanent accounts are reported as not guest-limited', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    is_guest_limited: false,
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+  assert.deepEqual(await fetchChatQuota(), {
+    isGuestLimited: false, limit: null, used: null, remaining: null,
+  })
+})
+
+test('chat quota errors are recognized separately from rate limits', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    detail: {
+      code: 'guest_chat_quota_exhausted',
+      limit: 10,
+      message: 'Create an account to continue chatting.',
+    },
+  }), { status: 429, headers: { 'Content-Type': 'application/json' } })
+
+  await assert.rejects(sendChatMessage('Hello'), (error) => (
+    error instanceof GuestChatQuotaError
+    && error.code === 'guest_chat_quota_exhausted'
+    && /Create an account/.test(error.message)
+  ))
+})
+
+test('temporary quota reservation response retains Retry-After', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    detail: {
+      code: 'guest_chat_quota_busy',
+      message: 'Slots are processing.',
+    },
+  }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '12' } })
+
+  await assert.rejects(sendChatMessage('Hello'), (error) => (
+    error instanceof GuestChatQuotaError && error.retryAfter === 12
+  ))
+})
+
 test('generateImage validates the prompt and sends only the prompt to the backend', async () => {
   let requestedUrl
   let requestedOptions
@@ -296,6 +636,33 @@ test('generateImage validates the prompt and sends only the prompt to the backen
   })
 })
 
+test('generateImage reuses an explicitly supplied idempotency key', async () => {
+  let receivedKey
+  globalThis.fetch = async (_url, options) => {
+    receivedKey = options.headers['Idempotency-Key']
+    return new Response(JSON.stringify({
+      image_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+      image_id: '81c1a84a-93a8-4e03-a709-d97746b0ab29',
+      image_url: '/api/images/history/81c1a84a-93a8-4e03-a709-d97746b0ab29/content',
+      created_at: '2026-11-07T10:00:00Z', width: 1024, height: 1024,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  const key = '99a58c58-c513-4e59-bab2-5bd8484ed0de'
+  await generateImage('A safe retry', { idempotencyKey: key })
+  assert.equal(receivedKey, key)
+})
+
+test('image-generation key manager reuses retries and rotates on new intent or completion', () => {
+  const manager = createImageGenerationIdempotencyManager()
+  const first = manager.keyFor('request-a')
+  assert.equal(manager.keyFor('request-a'), first)
+  const changed = manager.keyFor('request-b')
+  assert.notEqual(changed, first)
+  manager.complete(changed)
+  const next = manager.keyFor('request-b')
+  assert.notEqual(next, changed)
+})
+
 test('generateImage includes a non-empty optional negative prompt', async () => {
   let requestedBody
   const imageId = '81c1a84a-93a8-4e03-a709-d97746b0ab29'
@@ -316,6 +683,63 @@ test('generateImage includes a non-empty optional negative prompt', async () => 
 
   assert.deepEqual(requestedBody, { prompt: 'A clean product image', negative_prompt: 'watermark' })
   assert.equal(result.negative_prompt, 'watermark')
+})
+
+test('generateImage sends only an allowlisted selected provider ID', async () => {
+  let requestedBody
+  const imageId = '81c1a84a-93a8-4e03-a709-d97746b0ab29'
+  globalThis.fetch = async (_url, options) => {
+    requestedBody = JSON.parse(options.body)
+    return new Response(JSON.stringify({
+      image_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+      image_id: imageId,
+      image_url: `/api/images/history/${imageId}/content`,
+      created_at: '2026-11-07T10:00:00Z',
+      width: 1024,
+      height: 1024,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  await generateImage('A forest', { providerId: 'cloudflare_workers_ai' })
+  assert.deepEqual(requestedBody, { prompt: 'A forest', provider_id: 'cloudflare_workers_ai' })
+  await assert.rejects(generateImage('A forest', { providerId: 'unknown_provider' }), /provider is unavailable/i)
+})
+
+test('generateImage preserves an explicit server fallback notice', async () => {
+  const imageId = '81c1a84a-93a8-4e03-a709-d97746b0ab29'
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    image_data_url: 'data:image/png;base64,iVBORw0KGgo=',
+    image_id: imageId,
+    image_url: `/api/images/history/${imageId}/content`,
+    created_at: '2026-11-07T10:00:00Z',
+    width: 1024,
+    height: 1024,
+    fallback_used: true,
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  const result = await generateImage('A scene')
+  assert.equal(result.fallback_used, true)
+})
+
+test('image provider registry validates safe metadata and never exposes credentials', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    default_provider_id: 'ovhcloud',
+    providers: [
+      { provider_id: 'ovhcloud', model_id: 'stable-diffusion-xl-base-v10', display_name: 'OVHcloud SDXL', configured: true, supports_negative_prompt: true, configuration_message: 'Configured on the server.' },
+      { provider_id: 'google_gemini', model_id: 'gemini-image', display_name: 'Gemini Image', configured: false, supports_negative_prompt: false, configuration_message: 'Not configured.' },
+      { provider_id: 'cloudflare_workers_ai', model_id: '@cf/black-forest-labs/flux-2-dev', display_name: 'Cloudflare FLUX.2-dev', configured: true, supports_negative_prompt: false, configuration_message: 'Configured on the server.' },
+    ],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  const registry = await getImageProviderRegistry()
+  assert.equal(registry.defaultProviderId, 'ovhcloud')
+  assert.equal(registry.providers.find((item) => item.providerId === 'cloudflare_workers_ai').supportsNegativePrompt, false)
+  assert.equal(registry.providers.find((item) => item.providerId === 'cloudflare_workers_ai').configured, true)
+})
+
+test('image provider registry rejects unknown IDs and malformed metadata', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    default_provider_id: 'ovhcloud',
+    providers: [{ provider_id: 'attacker', model_id: 'secret-model', display_name: 'Unknown', configured: true, supports_negative_prompt: true, configuration_message: '' }],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  await assert.rejects(getImageProviderRegistry(), /invalid image provider data/i)
 })
 
 test('image history API validates storage URLs and returns newest metadata', async () => {
@@ -378,6 +802,23 @@ test('enhanceImagePrompt sends the original description and returns the enhanced
   assert.deepEqual(JSON.parse(requestedOptions.body), { prompt: 'A forest' })
   assert.equal(requestedOptions.headers.Authorization, undefined)
   assert.equal(result, 'A cinematic forest at dawn, soft mist between towering trees.')
+})
+
+test('enhanceImagePrompt passes the optional negative prompt as separate context', async () => {
+  let requestedOptions
+  globalThis.fetch = async (_url, options) => {
+    requestedOptions = options
+    return new Response(JSON.stringify({ enhanced_prompt: 'A carefully composed scene.' }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })
+  }
+
+  await enhanceImagePrompt('Two figures in a garden', { negativePrompt: 'no text, no blur' })
+
+  assert.deepEqual(JSON.parse(requestedOptions.body), {
+    prompt: 'Two figures in a garden',
+    negative_prompt: 'no text, no blur',
+  })
 })
 
 test('enhanceImagePrompt reports validation, provider and malformed output errors', async () => {
@@ -527,6 +968,18 @@ test('sendChatMessage sends prior turns once and leaves the current message sepa
   assert.deepEqual(submittedBody, { message: 'Current turn', history, document_context: [], web_search: false })
 })
 
+test('sendChatMessage includes only the selected registry model ID when provided', async () => {
+  let submittedBody
+  globalThis.fetch = async (_url, options) => {
+    submittedBody = JSON.parse(options.body)
+    return new Response(JSON.stringify({ response: 'Selected model answer', sources: [] }), { status: 200 })
+  }
+  await sendChatMessage('Choose this model', { modelId: 'openai_compatible:configured-model' })
+  assert.equal(submittedBody.model_id, 'openai_compatible:configured-model')
+  assert.equal('provider_id' in submittedBody, false)
+  assert.equal('api_key' in submittedBody, false)
+})
+
 test('sendChatMessage opts into web search and normalizes source citations', async () => {
   let submittedBody
   globalThis.fetch = async (_url, options) => {
@@ -650,6 +1103,9 @@ test('uploadPdf reports byte progress and parses extracted document data', async
       page_count: 2,
       extracted_text: 'PDF contents',
       character_count: 12,
+      processing_status: 'ready',
+      pages: [{ page_number: 1, character_count: 12, extraction_method: 'ocr' }],
+      chunks: [{ chunk_id: 'chunk-1', document_id: 'document-1', page_number: 1, extraction_method: 'ocr', text: 'PDF contents' }],
     })
 
     constructor() { MockXMLHttpRequest.lastInstance = this }
@@ -671,6 +1127,9 @@ test('uploadPdf reports byte progress and parses extracted document data', async
   const result = await uploadPdf(new Blob(['pdf data']), { onProgress: (percent) => progress.push(percent) })
 
   assert.equal(result.document_id, 'document-1')
+  assert.equal(result.processingStatus, 'ready')
+  assert.deepEqual(result.pages, [{ pageNumber: 1, characterCount: 12, extractionMethod: 'ocr' }])
+  assert.deepEqual(result.chunks, [{ chunkId: 'chunk-1', documentId: 'document-1', pageNumber: 1, extractionMethod: 'ocr', text: 'PDF contents' }])
   assert.deepEqual(progress, [50])
   assert.equal(MockXMLHttpRequest.lastInstance.method, 'POST')
   assert.equal(MockXMLHttpRequest.lastInstance.url.endsWith('/api/documents/extract'), true)

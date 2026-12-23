@@ -37,6 +37,24 @@ class ImageGenerationTimeoutError(ImageGenerationError):
     category = "timeout"
 
 
+class ImageGenerationUnavailableError(ImageGenerationError):
+    category = "provider_unavailable"
+
+    def __init__(
+        self,
+        *,
+        outcome_uncertain: bool = False,
+        fallback_eligible: bool = False,
+        provider_status: int | None = None,
+        provider_error_codes: tuple[int, ...] = (),
+    ) -> None:
+        super().__init__()
+        self.outcome_uncertain = outcome_uncertain
+        self.fallback_eligible = fallback_eligible
+        self.provider_status = provider_status
+        self.provider_error_codes = provider_error_codes
+
+
 class ImageGenerationAuthenticationError(ImageGenerationError):
     category = "provider_authentication"
 
@@ -48,9 +66,43 @@ class UnsupportedImageGenerationFeatureError(ImageGenerationError):
 class ImageGenerationRateLimitError(ImageGenerationError):
     category = "rate_limited"
 
-    def __init__(self, retry_after_seconds: int | None = None) -> None:
+    def __init__(
+        self,
+        retry_after_seconds: int | None = None,
+        *,
+        fallback_eligible: bool = False,
+        provider_status: int | None = None,
+        provider_error_codes: tuple[int, ...] = (),
+        outcome_uncertain: bool = False,
+    ) -> None:
         super().__init__()
         self.retry_after_seconds = retry_after_seconds
+        self.fallback_eligible = fallback_eligible
+        self.provider_status = provider_status
+        self.provider_error_codes = provider_error_codes
+        self.outcome_uncertain = outcome_uncertain
+
+
+class ImageGenerationDailyQuotaExhaustedError(ImageGenerationRateLimitError):
+    """Provider explicitly confirmed its daily free inference allocation is exhausted."""
+
+    category = "daily_free_quota_exhausted"
+
+    def __init__(
+        self,
+        retry_after_seconds: int | None = None,
+        *,
+        provider_status: int | None = None,
+        provider_error_codes: tuple[int, ...] = (),
+    ) -> None:
+        super().__init__(
+            retry_after_seconds,
+            fallback_eligible=True,
+            provider_status=provider_status,
+            provider_error_codes=provider_error_codes,
+        )
+        self.provider_status = provider_status
+        self.provider_error_codes = provider_error_codes
 
 
 class InvalidGeneratedImageError(ImageGenerationError):

@@ -1,6 +1,9 @@
-"""Image generation endpoint backed by OVHcloud SDXL."""
+"""Authenticated image-generation endpoints routed through configured providers."""
 
 from pathlib import Path
+import hashlib
+import json
+import logging
 import sqlite3
 from uuid import UUID
 
@@ -20,6 +23,7 @@ from app.schemas.images import (
     ImagePromptEnhancementRequest,
     ImagePromptEnhancementResponse,
     ImagePromptVariationsResponse,
+    ImageProviderRegistryResponse,
     ImageVariationGenerationRequest,
 )
 from app.services.gemini_chat import GeminiProviderError, GeminiTimeoutError
@@ -35,15 +39,31 @@ from app.services.image_prompt_variations import (
 from app.services.image_generation import (
     ImageGenerationError,
     ImageGenerationAuthenticationError,
+    ImageGenerationDailyQuotaExhaustedError,
     ImageGenerationRateLimitError,
     ImageGenerationTimeoutError,
+    ImageGenerationUnavailableError,
     InvalidGeneratedImageError,
     UnsupportedImageGenerationFeatureError,
     generate_image,
     get_image_provider_identity,
 )
+from app.services.image_providers.factory import ImageProviderConfigurationError, image_provider_options
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+@router.get("/images/providers", response_model=ImageProviderRegistryResponse, tags=["images"])
+def get_image_providers(
+    current_user: VerifiedUser = Depends(get_current_user),
+) -> ImageProviderRegistryResponse:
+    """List safe server-configured image provider metadata; never expose credentials."""
+    providers, default_provider_id = image_provider_options()
+    return ImageProviderRegistryResponse(
+        providers=providers,
+        default_provider_id=default_provider_id,
+    )
 
 
 def _history_item(record) -> ImageHistoryItem:
@@ -60,6 +80,114 @@ def _history_item(record) -> ImageHistoryItem:
         source_image_id=record.source_image_id,
         variation_title=record.variation_title,
     )
+
+
+def _existing_idempotent_response(
+    *,
+    idempotency_key: UUID,
+    current_user: VerifiedUser,
+    prompt: str,
+    negative_prompt: str | None,
+    generation_mode: str,
+    source_image_id: str | None,
+    variation_title: str | None,
+    selected_provider_id: str,
+    model_id: str,
+) -> ImageGenerationResponse | None:
+    existing = image_history_store.get_by_idempotency_key(
+        str(idempotency_key), owner_user_id=current_user.user_id
+    )
+    image_path = image_history_store.get_image_path(
+        existing.image_id, owner_user_id=current_user.user_id
+    ) if existing else None
+    if existing is None or image_path is None:
+        return None
+
+    identity_matches = (
+        existing.provider_id == selected_provider_id
+        and existing.model_id == model_id
+        and existing.fallback_from_provider_id is None
+    )
+    if selected_provider_id == "cloudflare_workers_ai":
+        identity_matches = identity_matches or (
+            existing.provider_id == "ovhcloud"
+            and existing.model_id == "stable-diffusion-xl-base-v10"
+            and existing.fallback_from_provider_id == "cloudflare_workers_ai"
+        )
+    if (
+        existing.prompt != prompt
+        or existing.negative_prompt != negative_prompt
+        or existing.generation_mode != generation_mode
+        or existing.source_image_id != source_image_id
+        or existing.variation_title != variation_title
+        or not identity_matches
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This image request identifier was already used for different generation inputs.",
+        )
+    return _generation_response(_stored_image(existing, image_path), existing)
+
+
+def _generation_request_fingerprint(
+    *,
+    prompt: str,
+    negative_prompt: str | None,
+    generation_mode: str,
+    source_image_id: str | None,
+    variation_title: str | None,
+    provider_id: str,
+    model_id: str,
+) -> str:
+    canonical_request = json.dumps(
+        {
+            "prompt": prompt,
+            "negative_prompt": negative_prompt,
+            "generation_mode": generation_mode,
+            "source_image_id": source_image_id,
+            "variation_title": variation_title,
+            "provider_id": provider_id,
+            "model_id": model_id,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical_request).hexdigest()
+
+
+def _finish_idempotency_reservation_after_failure(
+    *,
+    current_user: VerifiedUser,
+    idempotency_key: UUID | None,
+    request_fingerprint: str | None,
+    error: ImageGenerationError,
+) -> None:
+    if idempotency_key is None or request_fingerprint is None:
+        return
+    definitely_not_generated = isinstance(
+        error,
+        (UnsupportedImageGenerationFeatureError, ImageGenerationAuthenticationError, ImageGenerationRateLimitError),
+    ) or (isinstance(error, ImageGenerationUnavailableError) and not error.outcome_uncertain)
+    if getattr(error, "outcome_uncertain", False):
+        definitely_not_generated = False
+    try:
+        if definitely_not_generated:
+            image_history_store.release_generation_reservation(
+                idempotency_key=str(idempotency_key),
+                owner_user_id=current_user.user_id,
+                request_fingerprint=request_fingerprint,
+            )
+        else:
+            image_history_store.mark_generation_uncertain(
+                idempotency_key=str(idempotency_key),
+                owner_user_id=current_user.user_id,
+                request_fingerprint=request_fingerprint,
+            )
+    except (OSError, sqlite3.Error, ValueError):
+        # Preserve the provider error. A still-present lease is converted to an
+        # uncertain reservation on its next access after the lease expires.
+        return
 
 
 @router.post(
@@ -87,6 +215,7 @@ def post_enhance_image_prompt(
     try:
         enhanced_prompt = enhance_image_prompt(
             request.prompt,
+            negative_prompt=request.negative_prompt,
             api_key=api_key,
             model=settings.gemini_model,
             timeout_seconds=settings.gemini_timeout_seconds,
@@ -209,6 +338,7 @@ def post_generate_image_variation(
         source_image_id=source_image_id,
         variation_title=request.title,
         negative_prompt=request.negative_prompt,
+        provider_id=request.provider_id,
     )
 
 
@@ -224,6 +354,7 @@ def post_generate_image(
         current_user=current_user,
         idempotency_key=idempotency_key,
         negative_prompt=request.negative_prompt,
+        provider_id=request.provider_id,
     )
 
 
@@ -236,61 +367,186 @@ def _generate_and_persist(
     source_image_id: str | None = None,
     variation_title: str | None = None,
     negative_prompt: str | None = None,
+    provider_id: str | None = None,
 ) -> ImageGenerationResponse:
     negative_prompt = negative_prompt.strip() if isinstance(negative_prompt, str) else ""
     negative_prompt = negative_prompt or None
-    provider_id, model_id = get_image_provider_identity()
-    if idempotency_key is not None:
-        existing = image_history_store.get_by_idempotency_key(
-            str(idempotency_key), owner_user_id=current_user.user_id
-        )
-        image_path = image_history_store.get_image_path(
-            existing.image_id, owner_user_id=current_user.user_id
-        ) if existing else None
-        if existing is not None and image_path is not None:
-            if (
-                existing.prompt != prompt
-                or existing.negative_prompt != negative_prompt
-                or existing.generation_mode != generation_mode
-                or existing.source_image_id != source_image_id
-                or existing.variation_title != variation_title
-                or existing.provider_id != provider_id
-                or existing.model_id != model_id
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="This image request identifier was already used for different generation inputs.",
-                )
-            return _generation_response(_stored_image(existing, image_path), existing)
-
-    enforce_user_rate_limit(
-        endpoint="image_generation",
-        user_id=current_user.user_id,
-        limit=settings.image_generation_rate_limit_requests,
-        window_seconds=settings.image_generation_rate_limit_window_seconds,
+    try:
+        if provider_id is None:
+            selected_provider_id, model_id = get_image_provider_identity()
+        else:
+            selected_provider_id, model_id = get_image_provider_identity(provider_id)
+    except ImageProviderConfigurationError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The selected image provider is not available on this server.",
+        ) from None
+    request_fingerprint = _generation_request_fingerprint(
+        prompt=prompt,
+        negative_prompt=negative_prompt,
+        generation_mode=generation_mode,
+        source_image_id=source_image_id,
+        variation_title=variation_title,
+        provider_id=selected_provider_id,
+        model_id=model_id,
     )
+    if idempotency_key is not None:
+        existing_response = _existing_idempotent_response(
+            idempotency_key=idempotency_key,
+            current_user=current_user,
+            prompt=prompt,
+            negative_prompt=negative_prompt,
+            generation_mode=generation_mode,
+            source_image_id=source_image_id,
+            variation_title=variation_title,
+            selected_provider_id=selected_provider_id,
+            model_id=model_id,
+        )
+        if existing_response is not None:
+            return existing_response
 
+        reservation = image_history_store.reserve_generation(
+            idempotency_key=str(idempotency_key),
+            owner_user_id=current_user.user_id,
+            request_fingerprint=request_fingerprint,
+            lease_seconds=max(900, settings.image_generation_timeout_seconds + 300),
+            uncertain_retention_seconds=86_400,
+        )
+        if reservation.status == "completed":
+            # Another request committed between the preflight lookup and the
+            # atomic reservation. Resolve it without calling a provider.
+            existing_response = _existing_idempotent_response(
+                idempotency_key=idempotency_key,
+                current_user=current_user,
+                prompt=prompt,
+                negative_prompt=negative_prompt,
+                generation_mode=generation_mode,
+                source_image_id=source_image_id,
+                variation_title=variation_title,
+                selected_provider_id=selected_provider_id,
+                model_id=model_id,
+            )
+            if existing_response is not None:
+                return existing_response
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This image request has already completed, but its saved result is unavailable. Start a new generation to try again.",
+            )
+        if reservation.status == "in_progress":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This image request is already in progress. Wait for it to finish, then retry the same request.",
+                headers={"Retry-After": "2"},
+            )
+        if reservation.status == "uncertain":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The outcome of this image request could not be confirmed. Check Image History before starting a new generation.",
+            )
+
+    try:
+        enforce_user_rate_limit(
+            endpoint="image_generation",
+            user_id=current_user.user_id,
+            limit=settings.image_generation_rate_limit_requests,
+            window_seconds=settings.image_generation_rate_limit_window_seconds,
+        )
+    except Exception:
+        if idempotency_key is not None:
+            try:
+                image_history_store.release_generation_reservation(
+                    idempotency_key=str(idempotency_key),
+                    owner_user_id=current_user.user_id,
+                    request_fingerprint=request_fingerprint,
+                )
+            except (OSError, sqlite3.Error, ValueError):
+                pass
+        raise
+
+    actual_provider_id, actual_model_id = selected_provider_id, model_id
+    fallback_used = False
     try:
         provider_options = {"timeout_seconds": settings.image_generation_timeout_seconds}
         if negative_prompt:
             provider_options["negative_prompt"] = negative_prompt
-        image = generate_image(prompt, **provider_options)
-    except UnsupportedImageGenerationFeatureError:
+        if provider_id is not None:
+            provider_options["provider_id"] = provider_id
+        try:
+            image = generate_image(prompt, **provider_options)
+        except ImageGenerationError as error:
+            if selected_provider_id != "cloudflare_workers_ai" or not getattr(error, "fallback_eligible", False):
+                raise
+            cloudflare_codes = ",".join(str(code) for code in getattr(error, "provider_error_codes", ())) or "none"
+            provider_status = getattr(error, "provider_status", None)
+            logger.warning(
+                "image_provider_fallback provider=cloudflare_workers_ai http_status=%s "
+                "cloudflare_error_codes=%s category=%s fallback_provider=ovhcloud "
+                "fallback_attempted=true fallback_succeeded=false",
+                provider_status if provider_status is not None else "unknown",
+                cloudflare_codes,
+                error.category,
+            )
+            actual_provider_id, actual_model_id = get_image_provider_identity("ovhcloud")
+            fallback_options = {"timeout_seconds": settings.image_generation_timeout_seconds}
+            if negative_prompt:
+                fallback_options["negative_prompt"] = negative_prompt
+            fallback_options["provider_id"] = "ovhcloud"
+            try:
+                image = generate_image(prompt, **fallback_options)
+            except ImageGenerationError as fallback_error:
+                logger.warning(
+                    "image_provider_fallback provider=cloudflare_workers_ai http_status=%s "
+                    "cloudflare_error_codes=%s category=%s fallback_provider=ovhcloud "
+                    "fallback_attempted=true fallback_succeeded=false fallback_error_category=%s",
+                    provider_status if provider_status is not None else "unknown",
+                    cloudflare_codes,
+                    error.category,
+                    fallback_error.category,
+                )
+                if getattr(error, "outcome_uncertain", False):
+                    fallback_error.outcome_uncertain = True
+                raise
+            fallback_used = True
+            logger.info(
+                "image_provider_fallback provider=cloudflare_workers_ai http_status=%s "
+                "cloudflare_error_codes=%s category=%s fallback_provider=ovhcloud "
+                "fallback_attempted=true fallback_succeeded=true",
+                provider_status if provider_status is not None else "unknown",
+                cloudflare_codes,
+                error.category,
+            )
+    except UnsupportedImageGenerationFeatureError as error:
+        _finish_idempotency_reservation_after_failure(
+            current_user=current_user, idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint, error=error,
+        )
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The selected image provider does not support negative prompts.",
         ) from None
-    except ImageGenerationAuthenticationError:
+    except ImageGenerationAuthenticationError as error:
+        _finish_idempotency_reservation_after_failure(
+            current_user=current_user, idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint, error=error,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Image provider authentication is not configured correctly.",
         ) from None
-    except ImageGenerationTimeoutError:
+    except ImageGenerationTimeoutError as error:
+        _finish_idempotency_reservation_after_failure(
+            current_user=current_user, idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint, error=error,
+        )
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="Image generation took too long. Please try again.",
         ) from None
     except ImageGenerationRateLimitError as error:
+        _finish_idempotency_reservation_after_failure(
+            current_user=current_user, idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint, error=error,
+        )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Image generation is temporarily rate-limited. Please try again shortly.",
@@ -298,12 +554,29 @@ def _generate_and_persist(
             if error.retry_after_seconds is not None
             else None,
         ) from None
-    except InvalidGeneratedImageError:
+    except ImageGenerationUnavailableError as error:
+        _finish_idempotency_reservation_after_failure(
+            current_user=current_user, idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint, error=error,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The selected image provider is temporarily at capacity. Please try again later.",
+        ) from None
+    except InvalidGeneratedImageError as error:
+        _finish_idempotency_reservation_after_failure(
+            current_user=current_user, idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint, error=error,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The image service returned an invalid image. Please try again.",
         ) from None
-    except ImageGenerationError:
+    except ImageGenerationError as error:
+        _finish_idempotency_reservation_after_failure(
+            current_user=current_user, idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint, error=error,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The image service is temporarily unavailable. Please try again.",
@@ -322,8 +595,9 @@ def _generate_and_persist(
             generation_mode=generation_mode,
             source_image_id=source_image_id,
             variation_title=variation_title,
-            provider_id=provider_id,
-            model_id=model_id,
+            provider_id=actual_provider_id,
+            model_id=actual_model_id,
+            fallback_from_provider_id=selected_provider_id if fallback_used else None,
         )
         stored_path = image_history_store.get_image_path(
             stored.image_id, owner_user_id=current_user.user_id
@@ -332,6 +606,15 @@ def _generate_and_persist(
             raise OSError("Stored image file is unavailable.")
         image = _stored_image(stored, stored_path)
     except IdempotencyConflictError:
+        if idempotency_key is not None:
+            try:
+                image_history_store.mark_generation_uncertain(
+                    idempotency_key=str(idempotency_key),
+                    owner_user_id=current_user.user_id,
+                    request_fingerprint=request_fingerprint,
+                )
+            except (OSError, sqlite3.Error, ValueError):
+                pass
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This image request identifier was already used for different generation inputs.",
@@ -341,6 +624,15 @@ def _generate_and_persist(
             try:
                 image_history_store.delete(stored.image_id, owner_user_id=current_user.user_id)
             except Exception:
+                pass
+        if idempotency_key is not None:
+            try:
+                image_history_store.mark_generation_uncertain(
+                    idempotency_key=str(idempotency_key),
+                    owner_user_id=current_user.user_id,
+                    request_fingerprint=request_fingerprint,
+                )
+            except (OSError, sqlite3.Error, ValueError):
                 pass
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -369,6 +661,7 @@ def _generation_response(image, record) -> ImageGenerationResponse:
         generation_mode=record.generation_mode,
         source_image_id=record.source_image_id,
         variation_title=record.variation_title,
+        fallback_used=record.fallback_from_provider_id == "cloudflare_workers_ai",
     )
 
 

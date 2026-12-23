@@ -47,6 +47,79 @@ test('saved conversations restore after a simulated page refresh', () => {
   ])
 })
 
+test('pending task-edit clarification marker survives account-scoped chat persistence', () => {
+  const storage = new MemoryStorage()
+  const conversation = createConversation()
+  const messages = appendConversationMessage([conversation], conversation.id, {
+    id: 'user-edit', role: 'user', content: 'Change my DSA practice task to 7 PM.',
+  })
+  const withClarification = appendConversationMessage(messages, conversation.id, {
+    id: 'assistant-clarification', role: 'assistant', content: 'Which date should I use?',
+    taskEditPending: true,
+  })
+
+  assert.equal(saveChatState(USER_A, withClarification, conversation.id, storage), true)
+  const restored = loadChatState(USER_A, storage).conversations[0].messages
+  assert.equal(restored[1].taskEditPending, true)
+  assert.equal(loadChatState(USER_B, storage), null)
+})
+
+test('a pending task proposal and its retry key persist only in the active user chat namespace', () => {
+  const storage = new MemoryStorage()
+  const conversation = createConversation()
+  const withProposal = appendConversationMessage([conversation], conversation.id, {
+    id: 'assistant-task', role: 'assistant', content: 'Please review and confirm.',
+    taskProposal: {
+      title: 'Practise DSA', description: '', dueAt: null, timezone: 'UTC',
+      confirmationKey: '11111111-1111-4111-8111-111111111111', status: 'pending',
+    },
+  })
+  saveChatState(USER_A, withProposal, conversation.id, storage)
+  assert.equal(loadChatState(USER_A, storage).conversations[0].messages[0].taskProposal.status, 'pending')
+  assert.equal(loadChatState(USER_A, storage).conversations[0].messages[0].taskProposal.confirmationKey, '11111111-1111-4111-8111-111111111111')
+  assert.equal(loadChatState(USER_B, storage), null)
+})
+
+test('an interrupted task save returns to pending after restoring chat state', () => {
+  const storage = new MemoryStorage()
+  const conversation = createConversation()
+  const saving = appendConversationMessage([conversation], conversation.id, {
+    id: 'assistant-task-saving', role: 'assistant', content: 'Review this task.',
+    taskProposal: {
+      title: 'Practise DSA', description: '', dueAt: null, timezone: 'UTC',
+      confirmationKey: '11111111-1111-4111-8111-111111111111', status: 'saving',
+    },
+  })
+  saveChatState(USER_A, saving, conversation.id, storage)
+  assert.equal(loadChatState(USER_A, storage).conversations[0].messages[0].taskProposal.status, 'pending')
+})
+
+test('pending task edit proposal is persisted only in its account namespace and resumes safely after refresh', () => {
+  const storage = new MemoryStorage()
+  const conversation = createConversation()
+  const messages = appendConversationMessage([conversation], conversation.id, {
+    id: 'assistant-edit-saving', role: 'assistant', content: 'Review this task edit.',
+    taskEditProposal: {
+      taskId: USER_A,
+      expectedUpdatedAt: '2030-04-01T00:00:00Z',
+      existing: {
+        id: USER_A, title: 'Practise DSA', description: '', dueAt: null, timezone: 'UTC',
+        status: 'pending', createdAt: '2030-04-01T00:00:00Z', updatedAt: '2030-04-01T00:00:00Z', completedAt: null,
+      },
+      updates: { title: 'NEXUS development' },
+      clearDue: false,
+      confirmationKey: '11111111-1111-4111-8111-111111111111',
+      status: 'saving',
+    },
+  })
+  saveChatState(USER_A, messages, conversation.id, storage)
+  const restored = loadChatState(USER_A, storage).conversations[0].messages[0].taskEditProposal
+  assert.equal(restored.status, 'pending')
+  assert.equal(restored.existing.title, 'Practise DSA')
+  assert.deepEqual(restored.updates, { title: 'NEXUS development' })
+  assert.equal(loadChatState(USER_B, storage), null)
+})
+
 test('web search setting and assistant citation metadata restore after refresh', () => {
   const storage = new MemoryStorage()
   const conversation = { ...createConversation(), webSearchEnabled: true }

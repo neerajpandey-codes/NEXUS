@@ -37,6 +37,13 @@ test('negative prompt control is optional and collapsed by default', () => {
   assert.doesNotMatch(markup, /id="negative-image-prompt"/)
 })
 
+test('image provider selector starts in a loading state without claiming live availability', () => {
+  const markup = renderPage({ status: 'idle', result: null, error: '' })
+  assert.match(markup, /<label[^>]*for="image-provider"[^>]*>Image provider/)
+  assert.match(markup, /Loading configured providers/)
+  assert.doesNotMatch(markup, /SDXL image generation/)
+})
+
 test('generated image renders with its prompt and a downloadable PNG link', () => {
   const dataUrl = 'data:image/png;base64,iVBORw0KGgo='
   const markup = renderPage({
@@ -54,6 +61,15 @@ test('generated image renders with its prompt and a downloadable PNG link', () =
   assert.match(markup, /alt="Generated image: A futuristic city at night"/)
   assert.match(markup, new RegExp(`<a[^>]*href="${dataUrl.replace(/[+/=]/g, '\\$&')}"[^>]*download="nexus-generated-image.png"`))
   assert.match(markup, /Download PNG/)
+})
+
+test('automatic provider fallback is clearly disclosed to the user', () => {
+  const markup = renderPage({ status: 'ready', error: '', result: {
+    image_data_url: 'data:image/png;base64,iVBORw0KGgo=', prompt: 'A fallback image',
+    width: 1024, height: 1024, fallback_used: true,
+  } })
+  assert.match(markup, /Cloudflare could not complete this image because of a daily allocation, rate limit, or temporary capacity issue/)
+  assert.match(markup, /OVHcloud SDXL generated it instead/)
 })
 
 test('image generation errors render as an accessible alert', () => {

@@ -43,7 +43,7 @@ test('Analytics page gates personal metrics while auth restores and when no acco
 test('Analytics UI exposes actual data sources and no fabricated usage claims', () => {
   const markup = render({ isAuthenticated: true, isAnonymous: true, userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' })
   assert.match(markup, /Total conversations/)
-  assert.match(markup, /Total chat messages/)
+  assert.match(markup, /Successful chat messages/)
   assert.match(markup, /Image generations/)
   assert.match(markup, /PDF documents stored/)
   assert.match(markup, /Browser-local, user-scoped chat history/)

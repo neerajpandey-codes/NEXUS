@@ -6,50 +6,39 @@ import react from '@vitejs/plugin-react'
 import { createServer } from 'vite'
 
 const vite = await createServer({
-  configFile: false,
-  root: process.cwd(),
-  plugins: [react()],
-  server: { middlewareMode: true, hmr: false },
-  appType: 'custom',
+  configFile: false, root: process.cwd(), plugins: [react()],
+  server: { middlewareMode: true, hmr: false }, appType: 'custom',
 })
-const [{ default: ModelsPage }, { AuthContext, initialAuthState }] = await Promise.all([
+const [{ default: ModelsPage }, { AuthContext, initialAuthState }, { SettingsPreferencesProvider }] = await Promise.all([
   vite.ssrLoadModule('/src/pages/ModelsPage.jsx'),
   vite.ssrLoadModule('/src/context/AuthContext.js'),
+  vite.ssrLoadModule('/src/hooks/useSettingsPreferences.js'),
 ])
-
 after(async () => vite.close())
 
 function render(authState = {}) {
   return renderToStaticMarkup(createElement(
     AuthContext.Provider,
     { value: { ...initialAuthState, isLoading: false, ...authState } },
-    createElement(ModelsPage),
+    createElement(SettingsPreferencesProvider, null, createElement(ModelsPage)),
   ))
 }
 
-test('Models page reports loading and requires a session before reading server configuration', () => {
+test('Models page reports registry loading and requires a session before reading models', () => {
   const loading = renderToStaticMarkup(createElement(
     AuthContext.Provider,
     { value: initialAuthState },
-    createElement(ModelsPage),
+    createElement(SettingsPreferencesProvider, null, createElement(ModelsPage)),
   ))
-  assert.match(loading, /Loading the configured chat model/)
-
+  assert.match(loading, /Loading your server model registry/)
   const signedOut = render()
-  assert.match(signedOut, /Sign in or continue as a guest/)
-  assert.match(signedOut, /Illustrative · not configured/)
+  assert.match(signedOut, /Sign in or continue as a guest to view configured models/)
+  assert.doesNotMatch(signedOut, /GPT-4o|Claude|DALL|Illustrative catalog/)
 })
 
-test('unsupported catalog entries have no selection control or backend-active claim', () => {
-  const markup = render({
-    isAuthenticated: true,
-    userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    isAnonymous: true,
-  })
-
-  assert.match(markup, /configured for NEXUS chat/)
-  assert.match(markup, /Loading the configured chat model/)
-  assert.match(markup, /Illustrative catalog — selection does not change backend configuration/)
-  assert.doesNotMatch(markup, /Select model|Selected model|Available|models connected|avg\./)
-  assert.doesNotMatch(markup, /nexus-selected-model/)
+test('Models page does not advertise static catalog entries or claim live availability', () => {
+  const markup = render({ isAuthenticated: true, userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', isAnonymous: true })
+  assert.match(markup, /Loading your server model registry/)
+  assert.match(markup, /Only server-configured models can be selected/)
+  assert.doesNotMatch(markup, /GPT-4o|Claude|DALL|Online|Healthy|Available models connected/)
 })

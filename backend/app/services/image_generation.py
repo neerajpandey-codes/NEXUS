@@ -10,9 +10,11 @@ from app.services.image_providers.base import (
     PNG_SIGNATURE,
     GeneratedImage,
     ImageGenerationAuthenticationError,
+    ImageGenerationDailyQuotaExhaustedError,
     ImageGenerationError,
     ImageGenerationRateLimitError,
     ImageGenerationTimeoutError,
+    ImageGenerationUnavailableError,
     ImageProvider,
     InvalidGeneratedImageError,
     UnsupportedImageGenerationFeatureError,
@@ -31,15 +33,18 @@ def generate_image(
     *,
     negative_prompt: str | None = None,
     timeout_seconds: int = 120,
+    provider_id: str | None = None,
 ) -> GeneratedImage:
     """Generate one image through the configured server-side provider."""
-    return _active_provider.generate(
+    provider = _active_provider if provider_id is None else create_image_provider(provider_id)
+    return provider.generate(
         prompt,
         negative_prompt=negative_prompt,
         timeout_seconds=timeout_seconds,
     )
 
 
-def get_image_provider_identity() -> tuple[str, str]:
-    """Return the configured provider/model identity from the active adapter."""
-    return _active_provider.provider_id, _active_provider.model_id
+def get_image_provider_identity(provider_id: str | None = None) -> tuple[str, str]:
+    """Return server-defined identity for the default or requested allowlisted provider."""
+    provider = _active_provider if provider_id is None else create_image_provider(provider_id)
+    return provider.provider_id, provider.model_id

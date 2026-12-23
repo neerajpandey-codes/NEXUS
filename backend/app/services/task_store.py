@@ -1,0 +1,421 @@
+"""Persistent owner-scoped task and explicitly saved personal-memory storage."""
+
+import hashlib
+import json
+import sqlite3
+import re
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from app.core.config import settings
+
+
+class MemoryLimitReached(Exception):
+    """The authenticated user already has the maximum number of memory items."""
+
+
+class TaskIdempotencyConflict(Exception):
+    """An idempotency key was reused for different task details."""
+
+
+class TaskVersionConflict(Exception):
+    """The task changed after an edit proposal was created."""
+
+
+class UserWorkspaceStore:
+    """Store task and memory records in additive tables in the existing SQLite DB."""
+
+    MAX_MEMORIES_PER_USER = 100
+    MAX_CHAT_MEMORY_CANDIDATES = 40
+    MAX_CHAT_MEMORY_ITEMS = 8
+    MAX_CHAT_MEMORY_CHARACTERS = 4000
+
+    def __init__(self, database_path: Path | str) -> None:
+        self.database_path = Path(database_path).expanduser().resolve()
+        self._initialized = False
+        self._init_lock = threading.Lock()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=15)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 15000")
+        return connection
+
+    def initialize(self) -> None:
+        if self._initialized:
+            return
+        with self._init_lock:
+            if self._initialized:
+                return
+            self.database_path.parent.mkdir(parents=True, exist_ok=True)
+            with self._connect() as connection:
+                connection.execute("PRAGMA journal_mode = WAL")
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS nexus_tasks (
+                        task_id TEXT PRIMARY KEY,
+                        owner_user_id TEXT NOT NULL,
+                        title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),
+                        description TEXT NOT NULL DEFAULT '',
+                        due_at TEXT,
+                        timezone TEXT NOT NULL DEFAULT 'UTC',
+                        status TEXT NOT NULL DEFAULT 'pending'
+                            CHECK(status IN ('pending', 'completed')),
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        completed_at TEXT
+                    )"""
+                )
+                task_columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(nexus_tasks)").fetchall()
+                }
+                if "confirmation_key" not in task_columns:
+                    connection.execute("ALTER TABLE nexus_tasks ADD COLUMN confirmation_key TEXT")
+                connection.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS nexus_tasks_owner_confirmation_key "
+                    "ON nexus_tasks(owner_user_id, confirmation_key) WHERE confirmation_key IS NOT NULL"
+                )
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS nexus_task_edit_confirmations (
+                        owner_user_id TEXT NOT NULL,
+                        confirmation_key TEXT NOT NULL,
+                        task_id TEXT NOT NULL,
+                        request_hash TEXT NOT NULL,
+                        PRIMARY KEY(owner_user_id, confirmation_key)
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS nexus_tasks_owner_due "
+                    "ON nexus_tasks(owner_user_id, status, due_at)"
+                )
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS nexus_personal_memory (
+                        memory_id TEXT PRIMARY KEY,
+                        owner_user_id TEXT NOT NULL,
+                        content TEXT NOT NULL CHECK(length(content) BETWEEN 1 AND 500),
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS nexus_memory_owner_created "
+                    "ON nexus_personal_memory(owner_user_id, created_at DESC, memory_id)"
+                )
+                connection.commit()
+            self._initialized = True
+
+    @staticmethod
+    def _owner(user_id: str | UUID) -> str:
+        return str(UUID(str(user_id)))
+
+    def list_tasks(self, user_id: str | UUID, *, include_completed: bool = True) -> list[dict]:
+        owner = self._owner(user_id)
+        self.initialize()
+        query = "SELECT * FROM nexus_tasks WHERE owner_user_id = ?"
+        params: tuple = (owner,)
+        if not include_completed:
+            query += " AND status = 'pending'"
+        query += " ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, " \
+            "CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at, created_at DESC, task_id"
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [self._task(row) for row in rows]
+
+    def get_task(self, user_id: str | UUID, task_id: str) -> dict | None:
+        owner = self._owner(user_id)
+        safe_id = str(UUID(task_id))
+        self.initialize()
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                (owner, safe_id),
+            ).fetchone()
+        return self._task(row) if row else None
+
+    def create_task(
+        self, user_id: str | UUID, values: dict, *, confirmation_key: str | None = None,
+    ) -> dict:
+        owner = self._owner(user_id)
+        safe_key = str(UUID(confirmation_key)) if confirmation_key is not None else None
+        self.initialize()
+        now = _utc_now()
+        task_id = str(uuid4())
+        due_at = _to_utc(values.get("due_at"))
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if safe_key is not None:
+                existing = connection.execute(
+                    "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND confirmation_key = ?",
+                    (owner, safe_key),
+                ).fetchone()
+                if existing is not None:
+                    same_task = (
+                        existing["title"] == values["title"]
+                        and existing["description"] == values.get("description", "")
+                        and existing["due_at"] == due_at
+                        and existing["timezone"] == values["timezone"]
+                    )
+                    if not same_task:
+                        raise TaskIdempotencyConflict
+                    return self._task(existing)
+            connection.execute(
+                """INSERT INTO nexus_tasks
+                   (task_id, owner_user_id, title, description, due_at, timezone, confirmation_key,
+                    status, created_at, updated_at, completed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)""",
+                (task_id, owner, values["title"], values.get("description", ""),
+                 due_at, values["timezone"], safe_key, now, now),
+            )
+            row = connection.execute(
+                "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                (owner, task_id),
+            ).fetchone()
+        return self._task(row)
+
+    def update_task(
+        self, user_id: str | UUID, task_id: str, values: dict, *,
+        expected_updated_at: str | None = None, confirmation_key: str | None = None,
+    ) -> dict | None:
+        owner = self._owner(user_id)
+        safe_id = str(UUID(task_id))
+        safe_key = str(UUID(confirmation_key)) if confirmation_key is not None else None
+        self.initialize()
+        allowed = {"title", "description", "due_at", "timezone", "status"}
+        updates = {key: value for key, value in values.items() if key in allowed}
+        if not updates:
+            raise ValueError("At least one task field is required.")
+        if "due_at" in updates:
+            updates["due_at"] = _to_utc(updates["due_at"])
+        request_hash = hashlib.sha256(json.dumps(
+            {"task_id": safe_id, "updates": updates},
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")).hexdigest()
+        now = _utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if safe_key is not None:
+                prior_confirmation = connection.execute(
+                    "SELECT task_id, request_hash FROM nexus_task_edit_confirmations "
+                    "WHERE owner_user_id = ? AND confirmation_key = ?",
+                    (owner, safe_key),
+                ).fetchone()
+                if prior_confirmation is not None:
+                    if prior_confirmation["task_id"] != safe_id or prior_confirmation["request_hash"] != request_hash:
+                        raise TaskIdempotencyConflict
+                    replayed = connection.execute(
+                        "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                        (owner, safe_id),
+                    ).fetchone()
+                    return self._task(replayed) if replayed else None
+            existing = connection.execute(
+                "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                (owner, safe_id),
+            ).fetchone()
+            if existing is None:
+                return None
+            if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
+                raise TaskVersionConflict
+            assignments = [f"{key} = ?" for key in updates]
+            parameters = list(updates.values())
+            if updates.get("status") == "completed":
+                assignments.append("completed_at = ?")
+                parameters.append(now)
+            elif updates.get("status") == "pending":
+                assignments.append("completed_at = NULL")
+            assignments.append("updated_at = ?")
+            parameters.extend((now, owner, safe_id))
+            connection.execute(
+                f"UPDATE nexus_tasks SET {', '.join(assignments)} "
+                "WHERE owner_user_id = ? AND task_id = ?",
+                parameters,
+            )
+            if safe_key is not None:
+                connection.execute(
+                    "INSERT INTO nexus_task_edit_confirmations "
+                    "(owner_user_id, confirmation_key, task_id, request_hash) VALUES (?, ?, ?, ?)",
+                    (owner, safe_key, safe_id, request_hash),
+                )
+            row = connection.execute(
+                "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                (owner, safe_id),
+            ).fetchone()
+        return self._task(row) if row else None
+
+    def delete_task(self, user_id: str | UUID, task_id: str) -> bool:
+        owner = self._owner(user_id)
+        safe_id = str(UUID(task_id))
+        self.initialize()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            deleted = connection.execute(
+                "DELETE FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                (owner, safe_id),
+            ).rowcount
+        return deleted == 1
+
+    def list_memories(self, user_id: str | UUID) -> list[dict]:
+        owner = self._owner(user_id)
+        self.initialize()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM nexus_personal_memory WHERE owner_user_id = ? "
+                "ORDER BY created_at DESC, memory_id",
+                (owner,),
+            ).fetchall()
+        return [self._memory(row) for row in rows]
+
+    def relevant_memories_for_chat(self, user_id: str | UUID, query: str) -> list[str]:
+        """Return a small, owner-only set of explicitly saved memories relevant to a prompt.
+
+        Retrieval first bounds the SQLite candidate set for this UUID, then ranks
+        locally. It never loads records belonging to other users or the full table.
+        """
+        owner = self._owner(user_id)
+        self.initialize()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT content FROM nexus_personal_memory WHERE owner_user_id = ? "
+                "ORDER BY updated_at DESC, memory_id LIMIT ?",
+                (owner, self.MAX_CHAT_MEMORY_CANDIDATES),
+            ).fetchall()
+
+        query_terms = _memory_terms(query)
+        ranked: list[tuple[int, int, str]] = []
+        for index, row in enumerate(rows):
+            content = row["content"]
+            overlap = len(query_terms & _memory_terms(content))
+            if overlap:
+                ranked.append((overlap, -index, content))
+
+        if ranked:
+            ranked.sort(reverse=True)
+            candidates = [content for _, _, content in ranked[:self.MAX_CHAT_MEMORY_ITEMS]]
+        elif _is_personal_guidance_request(query):
+            # A bounded recent-memory fallback helps broad personal requests such
+            # as “what should I practise?” when their wording does not repeat a
+            # saved topic literally.
+            candidates = [row["content"] for row in rows[:3]]
+        else:
+            return []
+
+        selected: list[str] = []
+        remaining = self.MAX_CHAT_MEMORY_CHARACTERS
+        for content in candidates:
+            if remaining <= 0:
+                break
+            bounded = content[:remaining]
+            if bounded:
+                selected.append(bounded)
+                remaining -= len(bounded)
+        return selected
+
+    def create_memory(self, user_id: str | UUID, content: str) -> dict:
+        owner = self._owner(user_id)
+        self.initialize()
+        memory_id, now = str(uuid4()), _utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            count = connection.execute(
+                "SELECT COUNT(*) FROM nexus_personal_memory WHERE owner_user_id = ?",
+                (owner,),
+            ).fetchone()[0]
+            if count >= self.MAX_MEMORIES_PER_USER:
+                raise MemoryLimitReached
+            connection.execute(
+                "INSERT INTO nexus_personal_memory "
+                "(memory_id, owner_user_id, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (memory_id, owner, content, now, now),
+            )
+            row = connection.execute(
+                "SELECT * FROM nexus_personal_memory WHERE owner_user_id = ? AND memory_id = ?",
+                (owner, memory_id),
+            ).fetchone()
+        return self._memory(row)
+
+    def update_memory(self, user_id: str | UUID, memory_id: str, content: str) -> dict | None:
+        owner = self._owner(user_id)
+        safe_id = str(UUID(memory_id))
+        self.initialize()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            updated = connection.execute(
+                "UPDATE nexus_personal_memory SET content = ?, updated_at = ? "
+                "WHERE owner_user_id = ? AND memory_id = ?",
+                (content, _utc_now(), owner, safe_id),
+            ).rowcount
+            if updated != 1:
+                return None
+            row = connection.execute(
+                "SELECT * FROM nexus_personal_memory WHERE owner_user_id = ? AND memory_id = ?",
+                (owner, safe_id),
+            ).fetchone()
+        return self._memory(row) if row else None
+
+    def delete_memory(self, user_id: str | UUID, memory_id: str) -> bool:
+        owner = self._owner(user_id)
+        safe_id = str(UUID(memory_id))
+        self.initialize()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            deleted = connection.execute(
+                "DELETE FROM nexus_personal_memory WHERE owner_user_id = ? AND memory_id = ?",
+                (owner, safe_id),
+            ).rowcount
+        return deleted == 1
+
+    @staticmethod
+    def _task(row: sqlite3.Row) -> dict:
+        return {
+            "id": row["task_id"], "title": row["title"], "description": row["description"],
+            "due_at": row["due_at"], "timezone": row["timezone"], "status": row["status"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+            "completed_at": row["completed_at"],
+        }
+
+    @staticmethod
+    def _memory(row: sqlite3.Row) -> dict:
+        return {
+            "id": row["memory_id"], "content": row["content"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+        }
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _to_utc(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Due dates must include a timezone offset.")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+workspace_store = UserWorkspaceStore(settings.image_storage_dir / "image_history.sqlite3")
+
+
+_MEMORY_STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do", "for",
+    "from", "how", "i", "in", "is", "it", "me", "my", "of", "on", "or", "should",
+    "that", "the", "this", "to", "what", "when", "where", "which", "who", "with", "you",
+}
+
+
+def _memory_terms(value: str) -> set[str]:
+    return {
+        token.casefold() for token in re.findall(r"[\w+#.-]+", value, flags=re.UNICODE)
+        if len(token) > 1 and token.casefold() not in _MEMORY_STOP_WORDS
+    }
+
+
+def _is_personal_guidance_request(query: str) -> bool:
+    return bool(re.search(
+        r"\b(?:i|me|my|mine|personal|recommend|suggest|practice|practise|learn|learning|today)\b",
+        query,
+        flags=re.IGNORECASE,
+    ))

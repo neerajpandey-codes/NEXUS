@@ -92,8 +92,25 @@ class Settings:
     )
     supabase_url: str | None = os.getenv("SUPABASE_URL")
     supabase_publishable_key: str | None = os.getenv("SUPABASE_PUBLISHABLE_KEY")
+    # Owner recognition is pinned to a permanent Supabase UUID by the operator.
+    # Names and emails are never used to grant owner access.
+    nexus_owner_user_id: str | None = os.getenv("NEXUS_OWNER_USER_ID")
     gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+    openai_api_key: str | None = os.getenv("OPENAI_API_KEY")
+    openai_base_url: str = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    openai_model: str = os.getenv("OPENAI_MODEL", "").strip()
+    openai_timeout_seconds: int = max(1, int(os.getenv("OPENAI_TIMEOUT_SECONDS", os.getenv("GEMINI_TIMEOUT_SECONDS", "60"))))
+    groq_api_key: str | None = os.getenv("GROQ_API_KEY")
+    groq_model: str = os.getenv("GROQ_MODEL", "").strip()
+    groq_timeout_seconds: int = max(1, int(os.getenv("GROQ_TIMEOUT_SECONDS", "30")))
+    # Groq model calls are only eligible for zero-cost fallback when an operator
+    # has verified this account is on the Free tier; the key alone cannot prove tier.
+    groq_free_tier_confirmed: bool = os.getenv("GROQ_FREE_TIER_CONFIRMED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    groq_fallback_enabled: bool = os.getenv("GROQ_FALLBACK_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    openrouter_api_key: str | None = os.getenv("OPENROUTER_API_KEY")
+    openrouter_model: str = os.getenv("OPENROUTER_MODEL", "openrouter/free").strip()
+    openrouter_timeout_seconds: int = max(1, int(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "30")))
     gemini_image_model: str = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
     gemini_timeout_seconds: int = max(1, int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60")))
     gemini_retry_attempts: int = max(1, min(3, int(os.getenv("GEMINI_RETRY_ATTEMPTS", "3"))))
@@ -109,6 +126,25 @@ class Settings:
     pdf_max_extracted_characters: int = max(
         1, int(os.getenv("PDF_MAX_EXTRACTED_CHARACTERS", "100000"))
     )
+    pdf_ocr_min_selectable_characters: int = max(
+        0, min(10_000, int(os.getenv("PDF_OCR_MIN_SELECTABLE_CHARACTERS", "80")))
+    )
+    pdf_max_processing_seconds: int = max(
+        1, min(900, int(os.getenv("PDF_MAX_PROCESSING_SECONDS", "120")))
+    )
+    pdf_ocr_page_timeout_seconds: int = max(
+        1, min(120, int(os.getenv("PDF_OCR_PAGE_TIMEOUT_SECONDS", "20")))
+    )
+    pdf_chunk_size_characters: int = max(
+        500, min(6000, int(os.getenv("PDF_CHUNK_SIZE_CHARACTERS", "1600")))
+    )
+    pdf_chunk_overlap_characters: int = max(
+        0, min(1000, int(os.getenv("PDF_CHUNK_OVERLAP_CHARACTERS", "200")))
+    )
+    pdf_max_chunks_per_document: int = max(
+        1, min(500, int(os.getenv("PDF_MAX_CHUNKS_PER_DOCUMENT", "100")))
+    )
+    tesseract_cmd: str | None = os.getenv("TESSERACT_CMD")
     pdf_max_request_body_bytes: int = max(
         11 * 1024 * 1024,
         min(20 * 1024 * 1024, int(os.getenv("PDF_MAX_REQUEST_BODY_BYTES", str(11 * 1024 * 1024)))),
@@ -118,6 +154,27 @@ class Settings:
     )
     chat_rate_limit_requests: int = max(1, min(10_000, int(os.getenv("CHAT_RATE_LIMIT_REQUESTS", "20"))))
     chat_rate_limit_window_seconds: int = max(1, min(86_400, int(os.getenv("CHAT_RATE_LIMIT_WINDOW_SECONDS", "60"))))
+    coding_assistant_rate_limit_requests: int = max(
+        1, min(10_000, int(os.getenv("CODING_ASSISTANT_RATE_LIMIT_REQUESTS", "10")))
+    )
+    coding_assistant_rate_limit_window_seconds: int = max(
+        1, min(86_400, int(os.getenv("CODING_ASSISTANT_RATE_LIMIT_WINDOW_SECONDS", "60")))
+    )
+    coding_assistant_max_request_body_bytes: int = max(
+        32 * 1024, min(1024 * 1024, int(os.getenv("CODING_ASSISTANT_MAX_REQUEST_BODY_BYTES", str(200 * 1024))))
+    )
+    presentation_rate_limit_requests: int = max(
+        1, min(10_000, int(os.getenv("PRESENTATION_RATE_LIMIT_REQUESTS", "3")))
+    )
+    presentation_rate_limit_window_seconds: int = max(
+        1, min(86_400, int(os.getenv("PRESENTATION_RATE_LIMIT_WINDOW_SECONDS", "300")))
+    )
+    presentation_max_request_body_bytes: int = max(
+        64 * 1024, min(1024 * 1024, int(os.getenv("PRESENTATION_MAX_REQUEST_BODY_BYTES", str(512 * 1024))))
+    )
+    guest_chat_message_limit: int = max(
+        1, min(10_000, int(os.getenv("GUEST_CHAT_MESSAGE_LIMIT", "10")))
+    )
     document_extract_rate_limit_requests: int = max(
         1, min(10_000, int(os.getenv("DOCUMENT_EXTRACT_RATE_LIMIT_REQUESTS", "5")))
     )
@@ -145,6 +202,8 @@ class Settings:
     image_provider: str = field(
         default_factory=lambda: os.getenv("IMAGE_PROVIDER", "ovhcloud").strip().lower()
     )
+    cloudflare_account_id: str | None = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+    cloudflare_api_token: str | None = os.getenv("CLOUDFLARE_API_TOKEN")
     image_generation_timeout_seconds: int = max(
         1, int(os.getenv("SDXL_TIMEOUT_SECONDS", "120"))
     )

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createConversation } from './chatStorage.js'
 import { saveChatState } from './chatStorage.js'
+import { summarizeChatHistory } from './analyticsData.js'
 import {
   dispatchDashboardPrompt,
   getDashboardChatState,
@@ -20,7 +21,7 @@ class MemoryStorage {
   removeItem(key) { this.values.delete(key) }
 }
 
-test('Dashboard prompt navigation queues the exact prompt before opening AI Chat', () => {
+test('Dashboard prompt navigation queues the exact prompt before opening AI Assistant', () => {
   const calls = []
   const opened = openDashboardPrompt('  Explain this design  ', {
     createId: () => 'request-1',
@@ -32,7 +33,7 @@ test('Dashboard prompt navigation queues the exact prompt before opening AI Chat
   assert.equal(opened, true)
   assert.deepEqual(calls, [
     ['queue', { id: 'request-1', prompt: 'Explain this design', ownerUserId: GUEST_ID }],
-    ['navigate', 'AI Chat'],
+    ['navigate', 'AI Assistant'],
   ])
 })
 
@@ -60,7 +61,7 @@ test('recent prompts and metrics come only from the selected user saved history'
   const permanentConversation = {
     ...createConversation(),
     title: 'Account notes',
-    messages: [{ id: 'p1', role: 'user', content: 'Permanent user prompt' }],
+    messages: [{ id: 'p1', role: 'user', content: 'Permanent user prompt' }, { id: 'pa1', role: 'assistant', content: 'Permanent answer' }],
   }
   saveChatState(GUEST_ID, [guestConversation], guestConversation.id, storage)
   saveChatState(PERMANENT_ID, [permanentConversation], permanentConversation.id, storage)
@@ -74,10 +75,13 @@ test('recent prompts and metrics come only from the selected user saved history'
     assert.equal(guestPrompts[0].conversationId, guestConversation.id)
     assert.deepEqual(getRecentUserPrompts(permanent.state).map((item) => item.prompt), ['Permanent user prompt'])
     assert.deepEqual(getDashboardMetrics(guest.state).map(({ label, value }) => ({ label, value })), [
-      { label: 'Saved prompts', value: 1 },
       { label: 'Conversations', value: 1 },
-      { label: 'PDF attachments', value: 2 },
-      { label: 'Cited responses', value: 1 },
+      { label: 'Successful chat messages', value: 2 },
+    ])
+    const analyticsSummary = summarizeChatHistory(guest.state)
+    assert.deepEqual(getDashboardMetrics(guest.state).map(({ value }) => value), [
+      analyticsSummary.conversationCount,
+      analyticsSummary.messageCount,
     ])
   } finally {
     if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage)
@@ -87,11 +91,11 @@ test('recent prompts and metrics come only from the selected user saved history'
 
 test('empty or missing account history produces zero real metrics and an empty prompt list', () => {
   assert.deepEqual(getRecentUserPrompts(null), [])
-  assert.deepEqual(getDashboardMetrics(null).map(({ value }) => value), [0, 0, 0, 0])
+  assert.deepEqual(getDashboardMetrics(null).map(({ value }) => value), [0, 0])
 })
 
 test('metric labels do not assert invented time, tokens, or provider usage', () => {
   const labels = getDashboardMetrics(null).map(({ label, detail }) => `${label} ${detail}`).join(' ').toLowerCase()
-  assert.match(labels, /saved prompts/)
+  assert.match(labels, /successful chat messages/)
   assert.doesNotMatch(labels, /time saved|tokens|engagement score|latency|active models/)
 })

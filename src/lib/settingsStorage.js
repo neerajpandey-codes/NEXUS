@@ -27,6 +27,9 @@ export function normalizeSettingsPreferences(saved) {
       compact: typeof saved.general?.compact === 'boolean' ? saved.general.compact : settingsDefaults.general.compact,
       enterToSend: typeof saved.general?.enterToSend === 'boolean' ? saved.general.enterToSend : settingsDefaults.general.enterToSend,
       language: languages.has(saved.general?.language) ? saved.general.language : settingsDefaults.general.language,
+      chatModelId: typeof saved.general?.chatModelId === 'string' && saved.general.chatModelId.length <= 300
+        ? saved.general.chatModelId
+        : settingsDefaults.general.chatModelId,
     },
   }
 }

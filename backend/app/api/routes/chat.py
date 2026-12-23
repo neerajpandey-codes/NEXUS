@@ -1,13 +1,56 @@
 """AI chat route; secrets and provider calls stay on the backend."""
 
+import logging
+import sqlite3
+import time
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.config import settings
 from app.core.dependencies import get_current_user
 from app.core.rate_limiting import enforce_user_rate_limit
-from app.schemas.chat import ChatRequest, ChatResponse, ConfiguredChatModelResponse
+from app.schemas.chat import (
+    ChatQuotaResponse,
+    ChatRequest,
+    ChatResponse,
+    ChatModelInfo,
+    ChatProviderInfo,
+    ChatModelRegistryResponse,
+    ConfiguredChatModelResponse,
+    ProviderConfiguration,
+    WorkspaceProviderStatusResponse,
+)
+from app.schemas.tasks import TaskEditProposalResponse, TaskProposalResponse
 from app.core.supabase_auth import VerifiedUser
-from app.services.gemini_chat import GeminiProviderError, GeminiTimeoutError, generate_gemini_reply
+from app.services.chat_completion import generate_chat_reply
+from app.services.chat_model_registry import ChatModelSelectionError, build_chat_model_registry, provider_timeout_seconds, resolve_chat_model
+from app.services.chat_providers.base import ChatProviderError, ChatProviderTimeoutError
+from app.services.guest_chat_quota import (
+    GuestChatQuotaBusy,
+    GuestChatQuotaExhausted,
+    guest_chat_quota_store,
+)
+from app.services.owner_profile import owner_context_instruction, owner_profile_store, resolve_owner_user_id
+from app.services.task_store import workspace_store
+from app.services.task_assistant import (
+    TASK_PROPOSAL_INSTRUCTION,
+    TASK_EDIT_INSTRUCTION,
+    TASK_EDIT_CONTINUATION_INSTRUCTION,
+    TASK_EDIT_MAX_CANDIDATES,
+    TaskAssistantParseError,
+    build_task_edit_context,
+    build_task_assistant_instruction,
+    is_explicit_task_creation_request,
+    is_task_intent_candidate,
+    is_task_edit_intent_candidate,
+    pending_task_edit_request,
+    select_task_edit_candidates,
+    parse_task_edit_output,
+    parse_task_assistant_output,
+    resolve_user_timezone,
+)
+from app.services.image_providers.ovhcloud import OVHcloudSDXLProvider
 from app.services.tavily_search import (
     TavilyNoResultsError,
     TavilySearchError,
@@ -16,6 +59,13 @@ from app.services.tavily_search import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+def _quota_lease_seconds(*, provider_timeout_seconds: int, web_search: bool, search_timeout_seconds: int) -> int:
+    """Keep reservations longer than the bounded provider request budget."""
+    return max(900, provider_timeout_seconds
+               + (search_timeout_seconds if web_search else 0) + 300)
 
 
 @router.get("/models/current", response_model=ConfiguredChatModelResponse, tags=["models"])
@@ -23,36 +73,117 @@ def get_configured_chat_model(
     _current_user: VerifiedUser = Depends(get_current_user),
 ) -> ConfiguredChatModelResponse:
     """Return the server-selected chat model without exposing provider secrets."""
+    registry = build_chat_model_registry(settings)
+    model = registry.get(registry.default_model_id) if registry.default_model_id else None
     return ConfiguredChatModelResponse(
-        provider="Google Gemini",
-        model_id=settings.gemini_model,
+        provider=model.provider_name if model else "Google Gemini",
+        model_id=model.model_id if model else (settings.gemini_model.strip() or None),
+        configuration_status="configured" if model and model.configured else "not_configured",
     )
 
 
-@router.post("/chat", response_model=ChatResponse, tags=["chat"])
+@router.get("/models/registry", response_model=ChatModelRegistryResponse, tags=["models"])
+def get_chat_model_registry(
+    _current_user: VerifiedUser = Depends(get_current_user),
+) -> ChatModelRegistryResponse:
+    """Return supported model metadata without exposing provider credentials."""
+    registry = build_chat_model_registry(settings)
+    return ChatModelRegistryResponse(
+        models=[ChatModelInfo(
+            selection_id=model.selection_id,
+            provider_id=model.provider_id,
+            provider_name=model.provider_name,
+            model_id=model.model_id,
+            display_name=model.display_name,
+            capabilities=list(model.capabilities),
+            configured=model.configured,
+        ) for model in registry.models],
+        providers=[ChatProviderInfo(**provider) for provider in registry.providers],
+        default_model_id=registry.default_model_id,
+    )
+
+
+@router.get("/models/status", response_model=WorkspaceProviderStatusResponse, tags=["models"])
+def get_workspace_provider_status(
+    _current_user: VerifiedUser = Depends(get_current_user),
+) -> WorkspaceProviderStatusResponse:
+    """Report server configuration without performing live provider checks."""
+    registry = build_chat_model_registry(settings)
+    chat_model = registry.get(registry.default_model_id) if registry.default_model_id else None
+    chat_status = ProviderConfiguration(
+        provider_id=chat_model.provider_id if chat_model else "google_gemini",
+        model_id=chat_model.model_id if chat_model else (settings.gemini_model or None),
+        configuration_status="configured" if chat_model and chat_model.configured else "not_configured",
+    )
+
+    if settings.image_provider == "ovhcloud":
+        image_provider = OVHcloudSDXLProvider()
+        image_status = ProviderConfiguration(
+            provider_id=image_provider.provider_id,
+            model_id=image_provider.model_id,
+            configuration_status="configured",
+        )
+    elif settings.image_provider == "google_gemini":
+        image_configured = bool(
+            (settings.gemini_api_key or "").strip() and settings.gemini_image_model.strip()
+        )
+        image_status = ProviderConfiguration(
+            provider_id="google_gemini",
+            model_id=settings.gemini_image_model or None,
+            configuration_status="configured" if image_configured else "not_configured",
+        )
+    else:
+        image_status = ProviderConfiguration(
+            configuration_status="unsupported_configuration",
+        )
+    return WorkspaceProviderStatusResponse(chat=chat_status, image=image_status)
+
+
+@router.get("/chat/quota", response_model=ChatQuotaResponse, tags=["chat"])
+def get_chat_quota(
+    current_user: VerifiedUser = Depends(get_current_user),
+) -> ChatQuotaResponse:
+    """Return guest quota status without exposing account identifiers."""
+    if not current_user.is_anonymous:
+        return ChatQuotaResponse(is_guest_limited=False)
+    quota = guest_chat_quota_store.status(
+        current_user.user_id, limit=settings.guest_chat_message_limit
+    )
+    return ChatQuotaResponse(
+        is_guest_limited=True,
+        limit=quota.limit,
+        used=quota.used,
+        remaining=quota.remaining,
+    )
+
+
+@router.post("/chat", response_model=ChatResponse, response_model_exclude_unset=True, tags=["chat"])
 def post_chat(
     request: ChatRequest,
     current_user: VerifiedUser = Depends(get_current_user),
 ) -> ChatResponse:
-    """Return one Gemini response for a validated user message."""
+    """Return one response from the server-validated selected chat model."""
+    try:
+        selected_model = resolve_chat_model(request.model_id, settings)
+    except ChatModelSelectionError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.category, "message": str(error)},
+        ) from None
+
     enforce_user_rate_limit(
         endpoint="chat",
         user_id=current_user.user_id,
         limit=settings.chat_rate_limit_requests,
         window_seconds=settings.chat_rate_limit_window_seconds,
     )
-    api_key = (settings.gemini_api_key or "").strip()
-    if not api_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI chat is not configured on the server.",
-        )
-
     web_context = None
+    provider_timeout = provider_timeout_seconds(selected_model.provider_id, settings)
     search_timeout_seconds = min(
         settings.tavily_timeout_seconds,
-        max(1, settings.gemini_timeout_seconds // 4),
+        max(1, provider_timeout // 4),
     )
+    tavily_api_key = ""
     if request.web_search:
         tavily_api_key = (settings.tavily_api_key or "").strip()
         if not tavily_api_key:
@@ -63,85 +194,311 @@ def post_chat(
                     "message": "Web Search is not configured on the server.",
                 },
             )
+    quota_reservation = None
+    quota_completed = False
+    if current_user.is_anonymous:
         try:
-            web_context = search_tavily(
-                request.message,
-                api_key=tavily_api_key,
-                timeout_seconds=search_timeout_seconds,
-                max_results=settings.tavily_max_results,
-                max_context_characters=settings.gemini_max_web_context_characters,
+            quota_reservation = guest_chat_quota_store.reserve(
+                current_user.user_id,
+                limit=settings.guest_chat_message_limit,
+                lease_seconds=_quota_lease_seconds(
+                    provider_timeout_seconds=provider_timeout,
+                    web_search=request.web_search,
+                    search_timeout_seconds=search_timeout_seconds,
+                ),
             )
-        except TavilySearchTimeoutError:
+        except GuestChatQuotaExhausted:
             raise HTTPException(
-                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail={
-                    "code": "web_search_timeout",
-                    "message": "Web Search took too long to respond. Please try again.",
+                    "code": "guest_chat_quota_exhausted",
+                    "limit": settings.guest_chat_message_limit,
+                    "message": f"You have used all {settings.guest_chat_message_limit} guest chat messages. Create an account to continue chatting.",
                 },
             ) from None
-        except TavilyNoResultsError:
+        except GuestChatQuotaBusy as error:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail={
-                    "code": "web_search_no_results",
-                    "message": "Web Search found no usable results. Try a different query.",
+                    "code": "guest_chat_quota_busy",
+                    "message": "All available guest message slots are processing. Please try again shortly.",
                 },
-            ) from None
-        except TavilySearchError as error:
-            if error.provider_status == 429:
-                response_status = status.HTTP_503_SERVICE_UNAVAILABLE
-                message = "Web Search is temporarily rate-limited. Please try again shortly."
-            elif error.provider_status in (401, 403):
-                response_status = status.HTTP_503_SERVICE_UNAVAILABLE
-                message = "Web Search is not configured correctly on the server."
-            else:
-                response_status = status.HTTP_502_BAD_GATEWAY
-                message = "Web Search is temporarily unavailable. Please try again."
-            raise HTTPException(
-                status_code=response_status,
-                detail={"code": "web_search_failed", "category": error.category, "message": message},
+                headers={"Retry-After": str(error.retry_after_seconds)},
             ) from None
 
     try:
-        response_text = generate_gemini_reply(
-            request.message,
-            history=request.history,
-            document_context=request.document_context,
-            **({"web_context": web_context} if web_context is not None else {}),
-            api_key=api_key,
-            model=settings.gemini_model,
-            timeout_seconds=max(
-                1,
-                settings.gemini_timeout_seconds
-                - (search_timeout_seconds if request.web_search else 0),
-            ),
-            retry_attempts=settings.gemini_retry_attempts,
-            retry_base_delay_seconds=settings.gemini_retry_base_delay_seconds,
-        )
-    except GeminiTimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="The AI service took too long to respond. Please try again.",
-        ) from None
-    except GeminiProviderError as error:
-        if error.provider_status == 503:
-            response_status = status.HTTP_503_SERVICE_UNAVAILABLE
-            user_message = "Gemini is temporarily busy. Please try again shortly."
-        elif error.provider_status == 504:
-            response_status = status.HTTP_504_GATEWAY_TIMEOUT
-            user_message = "Gemini is taking too long to respond. Please try again shortly."
-        else:
-            response_status = status.HTTP_502_BAD_GATEWAY
-            user_message = error.diagnostic_message
-        raise HTTPException(
-            status_code=response_status,
-            detail={
-                "code": "gemini_provider_error",
-                "category": error.category,
-                "provider_status": error.provider_status,
-                "message": user_message,
-            },
-        ) from None
+        if request.web_search:
+            try:
+                web_context = search_tavily(
+                    request.message,
+                    api_key=tavily_api_key,
+                    timeout_seconds=search_timeout_seconds,
+                    max_results=settings.tavily_max_results,
+                    max_context_characters=settings.gemini_max_web_context_characters,
+                )
+            except TavilySearchTimeoutError:
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail={"code": "web_search_timeout", "message": "Web Search took too long to respond. Please try again."},
+                ) from None
+            except TavilyNoResultsError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail={"code": "web_search_no_results", "message": "Web Search found no usable results. Try a different query."},
+                ) from None
+            except TavilySearchError as error:
+                if error.provider_status == 429:
+                    response_status = status.HTTP_503_SERVICE_UNAVAILABLE
+                    message = "Web Search is temporarily rate-limited. Please try again shortly."
+                elif error.provider_status in (401, 403):
+                    response_status = status.HTTP_503_SERVICE_UNAVAILABLE
+                    message = "Web Search is not configured correctly on the server."
+                else:
+                    response_status = status.HTTP_502_BAD_GATEWAY
+                    message = "Web Search is temporarily unavailable. Please try again."
+                raise HTTPException(
+                    status_code=response_status,
+                    detail={"code": "web_search_failed", "category": error.category, "message": message},
+                ) from None
 
-    sources = [result.source for result in web_context] if web_context else []
-    return ChatResponse(response=response_text, sources=sources)
+        personal_memory = None
+        try:
+            personal_memory = workspace_store.relevant_memories_for_chat(
+                current_user.user_id, request.message
+            ) or None
+        except (OSError, sqlite3.Error, RuntimeError, ValueError) as error:
+            # Memory is optional context; failures must not block ordinary chat.
+            logger.warning(
+                "personal_memory_context_unavailable category=storage_unavailable exception_type=%s",
+                type(error).__name__,
+            )
+
+        owner_instruction = None
+        configured_owner_id = resolve_owner_user_id(settings.nexus_owner_user_id)
+        if current_user.is_anonymous is False and current_user.user_id == configured_owner_id:
+            try:
+                owner_profile = owner_profile_store.get_or_create(current_user.user_id)
+                owner_instruction = owner_context_instruction(owner_profile)
+            except (OSError, sqlite3.Error, RuntimeError) as error:
+                # Chat remains available if optional local profile context is unreadable.
+                logger.warning(
+                    "owner_context_unavailable category=storage_unavailable exception_type=%s",
+                    type(error).__name__,
+                )
+
+        try:
+            completion_timeout = max(
+                1, provider_timeout - (search_timeout_seconds if request.web_search else 0)
+            )
+            response_text = None
+            task_proposal: TaskProposalResponse | None = None
+            task_edit_proposal: TaskEditProposalResponse | None = None
+            task_edit_pending = False
+
+            def call_chat(*, timeout: int, additional_instruction: str | None = None) -> str:
+                return generate_chat_reply(
+                    request.message,
+                    model_selection_id=selected_model.selection_id,
+                    history=request.history,
+                    document_context=request.document_context,
+                    **({"web_context": web_context} if web_context is not None else {}),
+                    configuration=settings,
+                    timeout_seconds=timeout,
+                    **({"additional_system_instruction": additional_instruction} if additional_instruction else {}),
+                    **({"personal_memory": personal_memory} if personal_memory else {}),
+                )
+
+            pending_edit_request = pending_task_edit_request(request.history)
+            is_edit_follow_up = pending_edit_request is not None
+            if is_task_edit_intent_candidate(request.message) or is_edit_follow_up:
+                edit_reference = (
+                    f"{pending_edit_request}\n{request.message}"
+                    if pending_edit_request is not None else request.message
+                )
+                edit_timezone = request.timezone or "UTC"
+                try:
+                    edit_now = datetime.now(resolve_user_timezone(edit_timezone))
+                except TaskAssistantParseError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail={
+                            "code": "invalid_task_timezone",
+                            "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
+                        },
+                    ) from None
+                try:
+                    existing_tasks = workspace_store.list_tasks(current_user.user_id)
+                except (OSError, sqlite3.Error):
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Your task list is temporarily unavailable. Please try again.",
+                    ) from None
+                if not existing_tasks:
+                    response_text = "You do not have any saved tasks to edit yet."
+                else:
+                    candidate_tasks = select_task_edit_candidates(edit_reference, existing_tasks)
+                    if not candidate_tasks:
+                        response_text = "I couldn't match that request to a saved task. Please mention a distinctive word from the task title."
+                        task_edit_pending = True
+                    elif len(candidate_tasks) > TASK_EDIT_MAX_CANDIDATES:
+                        response_text = "I found several possible tasks. Please include a more specific word from the task title so I can identify the right one."
+                        task_edit_pending = True
+                    elif len(candidate_tasks) > 1:
+                        response_text = "I found more than one task that could match. Please include more of the task title so I can identify the right one."
+                        task_edit_pending = True
+                    else:
+                        edit_started = time.monotonic()
+                        try:
+                            structured_output = call_chat(
+                                timeout=completion_timeout,
+                                additional_instruction=(
+                                    TASK_EDIT_INSTRUCTION
+                                    + ("\n\n" + TASK_EDIT_CONTINUATION_INSTRUCTION if is_edit_follow_up else "")
+                                    + (f"\n\nVerified owner context: {owner_instruction}" if owner_instruction else "")
+                                    + build_task_assistant_instruction(
+                                        timezone_name=edit_timezone,
+                                        now=edit_now,
+                                    )
+                                    + build_task_edit_context(candidate_tasks)
+                                ),
+                            )
+                            response_text, decision, task_edit_proposal = parse_task_edit_output(
+                                structured_output,
+                                tasks=existing_tasks,
+                                timezone_name=edit_timezone,
+                                candidate_task_ids={str(task["id"]) for task in candidate_tasks},
+                            )
+                            if decision == "not_task":
+                                response_text = "I couldn't identify a task edit to prepare. Please tell me which task and field you want changed."
+                                task_edit_proposal = None
+                            elif decision in {"clarification", "ambiguous"}:
+                                task_edit_pending = True
+                        except TaskAssistantParseError as error:
+                            logger.warning(
+                                "task_edit_assistant_parse_failed category=invalid_structured_output exception_type=%s",
+                                type(error).__name__,
+                            )
+                            if completion_timeout - (time.monotonic() - edit_started) <= 0:
+                                raise ChatProviderTimeoutError from None
+                            response_text = "I couldn't safely prepare that task edit. Please restate the requested change and try again."
+                            task_edit_proposal = None
+            elif is_task_intent_candidate(request.message):
+                explicit_task_request = is_explicit_task_creation_request(request.message)
+                timezone_name = request.timezone or "UTC"
+                try:
+                    local_now = datetime.now(resolve_user_timezone(timezone_name))
+                except TaskAssistantParseError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail={
+                            "code": "invalid_task_timezone",
+                            "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
+                        },
+                    ) from None
+
+                proposal_started = time.monotonic()
+                try:
+                    structured_output = call_chat(
+                        timeout=completion_timeout,
+                        additional_instruction=(
+                            TASK_PROPOSAL_INSTRUCTION
+                            + (f"\n\nVerified owner context: {owner_instruction}" if owner_instruction else "")
+                            + build_task_assistant_instruction(
+                                timezone_name=timezone_name, now=local_now
+                            )
+                        ),
+                    )
+                    decision_text, decision, parsed_proposal = parse_task_assistant_output(
+                        structured_output, timezone_name=timezone_name
+                    )
+                    if decision == "not_task":
+                        response_text = (
+                            "I couldn't prepare a task for your review. Please try stating the task and its due date or time again."
+                            if explicit_task_request else decision_text
+                        )
+                    elif decision == "clarification":
+                        response_text = decision_text
+                    else:
+                        response_text = decision_text
+                        task_proposal = parsed_proposal
+                except TaskAssistantParseError as error:
+                    # Never let an explicit create request fall through to a free-form
+                    # answer that could falsely claim the task was already saved.
+                    logger.warning(
+                        "task_assistant_parse_failed category=invalid_structured_output exception_type=%s",
+                        type(error).__name__,
+                    )
+                    if explicit_task_request:
+                        response_text = (
+                            "I couldn't prepare a task for your review. Please try stating the task and its due date or time again."
+                        )
+                    else:
+                        remaining = completion_timeout - (time.monotonic() - proposal_started)
+                        if remaining <= 0:
+                            raise ChatProviderTimeoutError from None
+                        response_text = call_chat(
+                            timeout=max(1, int(remaining)),
+                            additional_instruction=owner_instruction,
+                        )
+            else:
+                response_text = call_chat(
+                    timeout=completion_timeout,
+                    additional_instruction=owner_instruction,
+                )
+        except ChatProviderTimeoutError:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="The AI service took too long to respond. Please try again.",
+            ) from None
+        except ChatProviderError as error:
+            raise HTTPException(
+                status_code=error.http_status,
+                detail={
+                    "code": error.code,
+                    "category": error.category,
+                    "provider_status": error.provider_status,
+                    "message": error.safe_message,
+                },
+            ) from None
+
+        sources = [result.source for result in web_context] if web_context else []
+        validated_response = ChatResponse(
+            response=response_text,
+            sources=sources,
+            **({"task_proposal": task_proposal} if task_proposal is not None else {}),
+            **({"task_edit_proposal": task_edit_proposal} if task_edit_proposal is not None else {}),
+            **({"task_edit_pending": True} if task_edit_pending else {}),
+        )
+        guest_remaining = None
+        if quota_reservation is not None:
+            try:
+                quota = guest_chat_quota_store.complete(
+                    quota_reservation, current_user.user_id,
+                    limit=settings.guest_chat_message_limit,
+                )
+            except GuestChatQuotaExhausted:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "code": "guest_chat_quota_exhausted",
+                        "limit": settings.guest_chat_message_limit,
+                        "message": f"You have used all {settings.guest_chat_message_limit} guest chat messages. Create an account to continue chatting.",
+                    },
+                ) from None
+            except GuestChatQuotaBusy as error:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "code": "guest_chat_quota_busy",
+                        "message": "All available guest message slots are processing. Please try again shortly.",
+                    },
+                    headers={"Retry-After": str(error.retry_after_seconds)},
+                ) from None
+            guest_remaining = quota.remaining
+            quota_completed = True
+        if guest_remaining is None:
+            return validated_response
+        return validated_response.model_copy(update={"guest_messages_remaining": guest_remaining})
+    finally:
+        if quota_reservation is not None and not quota_completed:
+            guest_chat_quota_store.release(quota_reservation, current_user.user_id)

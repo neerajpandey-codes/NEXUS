@@ -7,14 +7,17 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:frontend": "node --test --test-concurrency=1 src/lib/api.test.js src/lib/chatStorage.test.js src/lib/documentStorage.test.js src/lib/settingsStorage.test.js src/lib/analyticsData.test.js src/lib/dashboardWorkspace.test.js src/lib/sources.test.js src/lib/chatMarkdown.test.js src/lib/imageGeneration.test.js src/lib/supabase.test.js src/lib/authForms.test.js src/context/AuthContext.test.js src/hooks/useModalFocus.test.js src/components/layout/Topbar.test.js src/components/chat/ChatMessage.test.js src/components/chat/ChatPage.test.js src/components/dashboard/DashboardWorkspace.test.js src/components/images/ImageHistoryGallery.test.js src/components/images/ImageVariationsDialog.test.js src/components/images/PromptEnhanceControl.test.js src/pages/ImageStudioPage.test.js src/pages/ModelsPage.test.js src/pages/AnalyticsPage.test.js src/pages/SettingsPage.test.js src/pages/AuthPage.test.js"
+    "test:space-scene": "node --test src/components/effects/SpaceScene.test.js",
+    "test:theme": "node --test src/components/layout/ThemeStyles.test.js",
+    "test:frontend": "node --test --test-concurrency=1 src/lib/personalWorkspace.test.js src/lib/taskProposalFlow.test.js src/lib/codingAssistant.test.js src/pages/CodingAssistantPage.test.js src/lib/presentationGenerator.test.js src/pages/PresentationGeneratorPage.test.js src/lib/api.test.js src/lib/chatStorage.test.js src/lib/documentStorage.test.js src/lib/documentRetrieval.test.js src/lib/settingsStorage.test.js src/lib/chatModelSelection.test.js src/lib/analyticsData.test.js src/lib/dashboardWorkspace.test.js src/lib/sources.test.js src/lib/chatMarkdown.test.js src/lib/imageGeneration.test.js src/lib/supabase.test.js src/lib/authForms.test.js src/context/AuthContext.test.js src/hooks/useModalFocus.test.js src/components/layout/Topbar.test.js src/components/layout/navigation.test.js src/pages/PersonalWorkspacePages.test.js src/components/chat/ChatMessage.test.js src/components/chat/ChatPage.test.js src/components/dashboard/DashboardWorkspace.test.js src/components/images/ImageHistoryGallery.test.js src/components/images/ImageVariationsDialog.test.js src/components/images/PromptEnhanceControl.test.js src/pages/ImageStudioPage.test.js src/pages/ModelsPage.test.js src/pages/AnalyticsPage.test.js src/pages/SettingsPage.test.js src/pages/AuthPage.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
     "framer-motion": "^12.43.0",
     "lucide-react": "^0.468.0",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.7.0",

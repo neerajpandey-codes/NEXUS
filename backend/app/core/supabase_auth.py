@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
+import logging
 import math
+import re
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,6 +23,23 @@ AUTH_USER_REQUEST_TIMEOUT_SECONDS = 5
 MAX_ACCESS_TOKEN_CHARACTERS = 16_384
 EXPECTED_AUDIENCE = "authenticated"
 ASYMMETRIC_ALGORITHMS = frozenset({"ES256", "RS256"})
+logger = logging.getLogger(__name__)
+
+
+def _log_upstream_verification_failure(
+    *, stage: str, category: str, exception_type: str | None = None,
+    upstream_status: int | None = None,
+) -> None:
+    """Log safe transport diagnostics only, never tokens, keys, URLs, or bodies."""
+    safe_type = re.sub(r"[^A-Za-z0-9_.]", "", exception_type or "")[:80] or "none"
+    safe_status = upstream_status if isinstance(upstream_status, int) and 100 <= upstream_status <= 599 else None
+    logger.warning(
+        "Supabase verification upstream failure stage=%s category=%s exception_type=%s upstream_status=%s",
+        stage,
+        category,
+        safe_type,
+        safe_status if safe_status is not None else "none",
+    )
 
 
 @dataclass(frozen=True)
@@ -150,13 +169,22 @@ def _verify_asymmetric(
 ) -> VerifiedUser:
     try:
         signing_key = jwks_client.get_signing_key_from_jwt(token)
-    except PyJWKClientConnectionError:
+    except PyJWKClientConnectionError as error:
+        cause = error.__cause__
+        upstream_status = getattr(cause, "code", None)
+        _log_upstream_verification_failure(
+            stage="jwks", category="connection_error",
+            exception_type=type(cause or error).__name__, upstream_status=upstream_status,
+        )
         raise SupabaseAuthUnavailableError from None
     except PyJWKClientError:
         # PyJWKClient refreshes the JWKS once when kid is absent; unresolved kids
         # are rejected instead of being treated as identities.
         raise InvalidSupabaseAccessTokenError from None
-    except PyJWKSetError:
+    except PyJWKSetError as error:
+        _log_upstream_verification_failure(
+            stage="jwks", category="invalid_key_set", exception_type=type(error).__name__,
+        )
         raise SupabaseAuthUnavailableError from None
 
     try:
@@ -195,14 +223,23 @@ def _verify_legacy_hs256(
             },
             timeout=AUTH_USER_REQUEST_TIMEOUT_SECONDS,
         )
-    except httpx.RequestError:
+    except httpx.RequestError as error:
+        _log_upstream_verification_failure(
+            stage="auth_user", category="connection_error", exception_type=type(error).__name__,
+        )
         raise SupabaseAuthUnavailableError from None
 
     if response.status_code in (401, 403):
         raise InvalidSupabaseAccessTokenError
     if response.status_code == 429 or response.status_code >= 500:
+        _log_upstream_verification_failure(
+            stage="auth_user", category="upstream_unavailable", upstream_status=response.status_code,
+        )
         raise SupabaseAuthUnavailableError
     if response.status_code != 200:
+        _log_upstream_verification_failure(
+            stage="auth_user", category="unexpected_status", upstream_status=response.status_code,
+        )
         raise SupabaseAuthUnavailableError
 
     try:
@@ -213,7 +250,11 @@ def _verify_legacy_hs256(
         is_anonymous = user_data["is_anonymous"]
         if not isinstance(is_anonymous, bool):
             raise ValueError
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        _log_upstream_verification_failure(
+            stage="auth_user", category="invalid_response", exception_type=type(error).__name__,
+            upstream_status=response.status_code,
+        )
         raise SupabaseAuthUnavailableError from None
 
     # The Auth endpoint has validated this token. Its returned user ID is the

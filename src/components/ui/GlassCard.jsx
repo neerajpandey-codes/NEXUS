@@ -2,7 +2,7 @@
 export default function GlassCard({ as: Component = 'div', className = '', children, ...props }) {
   return (
     <Component
-      className={`rounded-2xl border border-white/[0.08] bg-white/[0.04] shadow-glass backdrop-blur-xl ${className}`}
+      className={`glass-card nexus-panel rounded-2xl border border-nexus-subtle bg-nexus-panel/90 shadow-glass ${className}`}
       {...props}
     >
       {children}

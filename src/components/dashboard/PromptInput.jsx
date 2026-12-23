@@ -20,8 +20,8 @@ export default function PromptInput({ onSubmit, disabled }) {
 
   return (
     <div className="w-full">
-      <form onSubmit={submit} className="group rounded-2xl bg-gradient-to-br from-nexus-cyan/35 via-nexus-purple/35 to-white/10 p-px shadow-[0_15px_60px_rgba(99,102,241,0.13)] transition-shadow focus-within:shadow-[0_15px_70px_rgba(99,102,241,0.24)]">
-        <div className="rounded-2xl bg-[#0a0c1a]/95 p-3 sm:p-4">
+      <form onSubmit={submit} className="group rounded-2xl border border-nexus-border bg-nexus-panel p-1 transition-colors focus-within:border-nexus-cyan/45">
+        <div className="rounded-2xl bg-nexus-panel/95 p-3 sm:p-4">
           <label htmlFor="nexus-prompt" className="sr-only">Ask NEXUS anything</label>
           <textarea
             id="nexus-prompt"
@@ -38,13 +38,13 @@ export default function PromptInput({ onSubmit, disabled }) {
             disabled={disabled}
             className="max-h-36 min-h-[56px] w-full resize-y border-0 bg-transparent px-1 py-1 text-sm leading-6 text-nexus-text outline-none placeholder:text-slate-600 focus:ring-0 disabled:opacity-60 sm:text-[15px]"
           />
-          <div className="mt-2 flex items-center justify-between border-t border-white/[0.07] pt-3">
+          <div className="mt-2 flex items-center justify-between border-t border-nexus-subtle pt-3">
             <button type="button" disabled title="File attachments are not available in this frontend demo" className="flex min-h-11 min-w-11 cursor-not-allowed items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] text-slate-500/60" aria-label="File attachments are coming soon">
               <Paperclip size={14} /> <span className="hidden sm:inline">Attach</span>
             </button>
             <div className="flex items-center gap-3">
-              <span className="hidden text-[10px] text-slate-600 sm:block">Opens your NEXUS AI Chat</span>
-              <button type="submit" disabled={disabled || !prompt.trim()} aria-label="Send prompt" className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-nexus-purple to-indigo-500 text-white shadow-[0_4px_20px_rgba(99,102,241,0.25)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
+              <span className="hidden text-[10px] text-slate-600 sm:block">Opens your NEXUS AI Assistant</span>
+              <button type="submit" disabled={disabled || !prompt.trim()} aria-label="Send prompt" className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br nexus-primary-button from-nexus-purple to-indigo-500 text-white shadow-[0_4px_20px_rgba(99,102,241,0.25)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
                 <ArrowUp size={18} strokeWidth={2.2} />
               </button>
             </div>
@@ -54,7 +54,7 @@ export default function PromptInput({ onSubmit, disabled }) {
       <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
         <span className="mr-1 flex items-center gap-1 text-[10px] text-slate-600"><Sparkles size={11} /> Try</span>
         {suggestions.map((suggestion) => (
-          <button key={suggestion} type="button" disabled={disabled} onClick={() => useSuggestion(suggestion)} className="rounded-full border border-white/[0.07] bg-white/[0.02] px-2.5 py-1.5 text-[10px] text-slate-500 transition hover:border-nexus-purple/30 hover:text-slate-300 disabled:opacity-50 sm:text-[11px]">
+          <button key={suggestion} type="button" disabled={disabled} onClick={() => useSuggestion(suggestion)} className="rounded-full border border-nexus-subtle bg-white/[0.02] px-2.5 py-1.5 text-[10px] text-slate-500 transition hover:border-nexus-purple/30 hover:text-slate-300 disabled:opacity-50 sm:text-[11px]">
             {suggestion}
           </button>
         ))}

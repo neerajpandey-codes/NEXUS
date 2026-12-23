@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,10 +27,18 @@ class StoredImage:
     negative_prompt: str | None = None
     provider_id: str | None = None
     model_id: str | None = None
+    fallback_from_provider_id: str | None = None
 
 
 class IdempotencyConflictError(ValueError):
     """An idempotency key was already used for different image inputs."""
+
+
+@dataclass(frozen=True)
+class GenerationReservation:
+    """Atomic reservation state for one owner-scoped image generation key."""
+
+    status: str
 
 
 class ImageHistoryStore:
@@ -76,8 +85,23 @@ class ImageHistoryStore:
                         variation_title TEXT,
                         negative_prompt TEXT,
                         provider_id TEXT,
-                        model_id TEXT
+                        model_id TEXT,
+                        fallback_from_provider_id TEXT
                     )"""
+                )
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS image_generation_reservations (
+                        idempotency_key TEXT PRIMARY KEY,
+                        owner_user_id TEXT NOT NULL,
+                        request_fingerprint TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK(status IN ('in_progress', 'uncertain')),
+                        created_at REAL NOT NULL,
+                        expires_at REAL NOT NULL
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS image_generation_reservations_expiry "
+                    "ON image_generation_reservations(status, expires_at)"
                 )
                 columns = {row["name"] for row in connection.execute("PRAGMA table_info(image_history)")}
                 if "owner_user_id" not in columns:
@@ -106,6 +130,8 @@ class ImageHistoryStore:
                     connection.execute("ALTER TABLE image_history ADD COLUMN provider_id TEXT")
                 if "model_id" not in columns:
                     connection.execute("ALTER TABLE image_history ADD COLUMN model_id TEXT")
+                if "fallback_from_provider_id" not in columns:
+                    connection.execute("ALTER TABLE image_history ADD COLUMN fallback_from_provider_id TEXT")
                 connection.execute(
                     "CREATE INDEX IF NOT EXISTS image_history_source_image ON image_history(source_image_id)"
                 )
@@ -144,6 +170,7 @@ class ImageHistoryStore:
             variation_title=row["variation_title"], owner_user_id=row["owner_user_id"],
             negative_prompt=row["negative_prompt"],
             provider_id=row["provider_id"], model_id=row["model_id"],
+            fallback_from_provider_id=row["fallback_from_provider_id"],
         )
 
     def save(
@@ -161,6 +188,7 @@ class ImageHistoryStore:
         variation_title: str | None = None,
         provider_id: str | None = None,
         model_id: str | None = None,
+        fallback_from_provider_id: str | None = None,
     ) -> StoredImage:
         self.initialize()
         owner_user_id = str(UUID(str(owner_user_id)))
@@ -168,8 +196,10 @@ class ImageHistoryStore:
         clean_negative_prompt = clean_negative_prompt or None
         provider_id = provider_id.strip() if isinstance(provider_id, str) else None
         model_id = model_id.strip() if isinstance(model_id, str) else None
+        fallback_from_provider_id = fallback_from_provider_id.strip() if isinstance(fallback_from_provider_id, str) else None
         provider_id = provider_id or None
         model_id = model_id or None
+        fallback_from_provider_id = fallback_from_provider_id or None
         if (provider_id is None) != (model_id is None):
             raise ValueError("Provider and model identity must be supplied together.")
         if idempotency_key is not None:
@@ -206,8 +236,13 @@ class ImageHistoryStore:
                             or existing.variation_title != variation_title
                             or existing.provider_id != provider_id
                             or existing.model_id != model_id
+                            or existing.fallback_from_provider_id != fallback_from_provider_id
                         ):
                             raise IdempotencyConflictError
+                        connection.execute(
+                            "DELETE FROM image_generation_reservations WHERE owner_user_id = ? AND idempotency_key = ?",
+                            (owner_user_id, idempotency_key),
+                        )
                         connection.commit()
                         return existing
                 with tempfile.NamedTemporaryFile(
@@ -222,15 +257,21 @@ class ImageHistoryStore:
                 connection.execute(
                     """INSERT INTO image_history
                        (image_id, owner_user_id, prompt, created_at, width, height, storage_key, status, idempotency_key,
-                        generation_mode, source_image_id, variation_title, negative_prompt, provider_id, model_id)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?)""",
+                         generation_mode, source_image_id, variation_title, negative_prompt, provider_id, model_id,
+                         fallback_from_provider_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         image_id, owner_user_id, prompt, created_at, width, height,
                         f"images/{image_id}.png", idempotency_key,
                         generation_mode, source_image_id, variation_title, clean_negative_prompt,
-                        provider_id, model_id,
+                         provider_id, model_id, fallback_from_provider_id,
                     ),
                 )
+                if idempotency_key is not None:
+                    connection.execute(
+                        "DELETE FROM image_generation_reservations WHERE owner_user_id = ? AND idempotency_key = ?",
+                        (owner_user_id, idempotency_key),
+                    )
                 connection.commit()
             return StoredImage(
                 image_id, prompt, created_at, width, height, f"images/{image_id}.png",
@@ -238,6 +279,7 @@ class ImageHistoryStore:
                 variation_title=variation_title, owner_user_id=owner_user_id,
                 negative_prompt=clean_negative_prompt,
                 provider_id=provider_id, model_id=model_id,
+                fallback_from_provider_id=fallback_from_provider_id,
             )
         except Exception:
             final_path.unlink(missing_ok=True)
@@ -249,6 +291,113 @@ class ImageHistoryStore:
     @staticmethod
     def _scoped_idempotency_key(key: str, owner_user_id: str) -> str:
         return f"{owner_user_id}:{str(UUID(key))}"
+
+    def reserve_generation(
+        self,
+        *,
+        idempotency_key: str,
+        owner_user_id: str | UUID,
+        request_fingerprint: str,
+        lease_seconds: int = 900,
+        uncertain_retention_seconds: int = 86_400,
+    ) -> GenerationReservation:
+        """Atomically reserve a key before provider work, or report its existing state.
+
+        Expired in-progress leases become uncertain instead of becoming available
+        immediately. This protects against a crashed worker or a provider request
+        whose outcome may have completed after the local connection was lost.
+        """
+        self.initialize()
+        owner_user_id = str(UUID(str(owner_user_id)))
+        scoped_key = self._scoped_idempotency_key(idempotency_key, owner_user_id)
+        if not isinstance(request_fingerprint, str) or len(request_fingerprint) != 64:
+            raise ValueError("A SHA-256 request fingerprint is required.")
+        lease_seconds = max(1, int(lease_seconds))
+        uncertain_retention_seconds = max(1, int(uncertain_retention_seconds))
+        now = time.time()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM image_generation_reservations "
+                "WHERE status = 'uncertain' AND expires_at <= ?",
+                (now,),
+            )
+            connection.execute(
+                "UPDATE image_generation_reservations SET status = 'uncertain', expires_at = ? "
+                "WHERE status = 'in_progress' AND expires_at <= ?",
+                (now + uncertain_retention_seconds, now),
+            )
+            completed = connection.execute(
+                "SELECT image_id FROM image_history WHERE owner_user_id = ? AND idempotency_key = ?",
+                (owner_user_id, scoped_key),
+            ).fetchone()
+            if completed is not None:
+                connection.commit()
+                return GenerationReservation("completed")
+
+            existing = connection.execute(
+                "SELECT request_fingerprint, status FROM image_generation_reservations "
+                "WHERE owner_user_id = ? AND idempotency_key = ?",
+                (owner_user_id, scoped_key),
+            ).fetchone()
+            if existing is not None:
+                if existing["request_fingerprint"] != request_fingerprint:
+                    raise IdempotencyConflictError
+                connection.commit()
+                return GenerationReservation(existing["status"])
+
+            connection.execute(
+                "INSERT INTO image_generation_reservations "
+                "(idempotency_key, owner_user_id, request_fingerprint, status, created_at, expires_at) "
+                "VALUES (?, ?, ?, 'in_progress', ?, ?)",
+                (scoped_key, owner_user_id, request_fingerprint, now, now + lease_seconds),
+            )
+            connection.commit()
+        return GenerationReservation("reserved")
+
+    def release_generation_reservation(
+        self,
+        *,
+        idempotency_key: str,
+        owner_user_id: str | UUID,
+        request_fingerprint: str,
+    ) -> None:
+        """Release a reservation only for a confirmed non-generation outcome."""
+        self.initialize()
+        owner_user_id = str(UUID(str(owner_user_id)))
+        scoped_key = self._scoped_idempotency_key(idempotency_key, owner_user_id)
+        with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM image_generation_reservations WHERE owner_user_id = ? "
+                "AND idempotency_key = ? AND request_fingerprint = ? AND status = 'in_progress'",
+                (owner_user_id, scoped_key, request_fingerprint),
+            )
+
+    def mark_generation_uncertain(
+        self,
+        *,
+        idempotency_key: str,
+        owner_user_id: str | UUID,
+        request_fingerprint: str,
+        retention_seconds: int = 86_400,
+    ) -> None:
+        """Keep uncertain provider outcomes from immediately being generated again."""
+        self.initialize()
+        owner_user_id = str(UUID(str(owner_user_id)))
+        scoped_key = self._scoped_idempotency_key(idempotency_key, owner_user_id)
+        now = time.time()
+        expires_at = now + max(1, int(retention_seconds))
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO image_generation_reservations
+                   (idempotency_key, owner_user_id, request_fingerprint, status, created_at, expires_at)
+                   VALUES (?, ?, ?, 'uncertain', ?, ?)
+                   ON CONFLICT(idempotency_key) DO UPDATE SET
+                     status = 'uncertain', expires_at = MAX(expires_at, excluded.expires_at)
+                   WHERE owner_user_id = excluded.owner_user_id
+                     AND request_fingerprint = excluded.request_fingerprint""",
+                (scoped_key, owner_user_id, request_fingerprint, now, expires_at),
+            )
 
     def get_by_id(self, image_id: str, *, owner_user_id: str | UUID) -> StoredImage | None:
         self.initialize()

@@ -132,7 +132,8 @@ def test_verifier_availability_errors_map_to_safe_503(
     assert "private diagnostic" not in response.text
 
 
-def test_unexpected_verifier_exception_is_sanitized(monkeypatch):
+def test_unexpected_verifier_exception_is_sanitized(monkeypatch, caplog):
+    caplog.set_level("ERROR", logger="app.core.dependencies")
     monkeypatch.setattr(
         dependencies,
         "verify_supabase_access_token",
@@ -144,3 +145,6 @@ def test_unexpected_verifier_exception_is_sanitized(monkeypatch):
     assert response.json()["detail"] == "Authentication verification is temporarily unavailable. Please try again."
     assert FAKE_ACCESS_TOKEN not in response.text
     assert "private token-related diagnostic" not in response.text
+    assert "exception_type=RuntimeError" in caplog.text
+    assert "private token-related diagnostic" not in caplog.text
+    assert FAKE_ACCESS_TOKEN not in caplog.text

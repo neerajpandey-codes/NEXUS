@@ -1,5 +1,7 @@
 """Reusable FastAPI security dependencies for authenticated requests."""
 
+import logging
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -10,6 +12,7 @@ from app.core.supabase_auth import (
 )
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+logger = logging.getLogger(__name__)
 
 
 def get_current_user(
@@ -42,8 +45,12 @@ def get_current_user(
             detail=error.public_message,
             headers=headers,
         ) from None
-    except Exception:
+    except Exception as error:
         # Keep unexpected verifier failures safe; never echo authorization data.
+        logger.error(
+            "Supabase verification failed category=unexpected exception_type=%s",
+            type(error).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication verification is temporarily unavailable. Please try again.",

@@ -1,4 +1,5 @@
-import { Bell, Check, MonitorCog, Palette, RotateCcw, Settings2, UserRound } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Bell, Check, LoaderCircle, MonitorCog, Palette, RotateCcw, Settings2, UserRound, ShieldCheck } from 'lucide-react'
 import GlassCard from '../components/ui/GlassCard.jsx'
 import SettingsSection from '../components/settings/SettingsSection.jsx'
 import SettingsToggle from '../components/settings/SettingsToggle.jsx'
@@ -6,28 +7,104 @@ import useSettingsPreferences from '../hooks/useSettingsPreferences.js'
 import { settingsDefaults } from '../data/phase7Data.js'
 import { useAuth } from '../context/AuthContext.js'
 import { getAccountIdentityInfo } from '../lib/authForms.js'
+import { fetchOwnerProfile, saveOwnerProfile } from '../lib/api.js'
 
 const appearanceOptions = [
-  { id: 'midnight', label: 'Midnight', description: 'Deep navy and violet', swatches: ['#05060F', '#8B5CF6', '#22D3EE'] },
-  { id: 'aurora', label: 'Aurora', description: 'Cool blue and cyan', swatches: ['#07121C', '#22D3EE', '#818CF8'] },
-  { id: 'dusk', label: 'Dusk', description: 'Soft indigo and rose', swatches: ['#100B1D', '#A78BFA', '#F472B6'] },
+  { id: 'midnight', label: 'Midnight', description: 'Deep space black with cyan', swatches: ['#07080D', '#00D9FF', '#8B5CF6'] },
+  { id: 'aurora', label: 'Aurora', description: 'Cool charcoal with cyan', swatches: ['#070C0F', '#00D9FF', '#8B5CF6'] },
+  { id: 'dusk', label: 'Dusk', description: 'Warm black with violet', swatches: ['#0C090F', '#8B5CF6', '#00D9FF'] },
 ]
 
 export default function SettingsPage({ onNavigate }) {
   const [preferences, setPreferences] = useSettingsPreferences()
   const auth = useAuth()
-  const updateNotification = (field, value) => setPreferences((current) => ({ ...current, notifications: { ...current.notifications, [field]: value } }))
-  const updateGeneral = (field, value) => setPreferences((current) => ({ ...current, general: { ...current.general, [field]: value } }))
+  const metadata = auth.user?.user_metadata ?? {}
+  const sessionName = typeof metadata.full_name === 'string' && metadata.full_name.trim()
+    ? metadata.full_name.trim()
+    : typeof metadata.name === 'string' && metadata.name.trim() ? metadata.name.trim() : ''
+  const [profileSnapshot, setProfileSnapshot] = useState({ userId: null, value: '' })
+  const [isSavingProfile, setIsSavingProfile] = useState(false)
+  const [profileFeedback, setProfileFeedback] = useState(null)
+  const profileName = profileSnapshot.userId === auth.userId ? profileSnapshot.value : sessionName
+  const [ownerProfileState, setOwnerProfileState] = useState({ userId: null, status: 'idle', profile: null })
+  const [ownerProfileDraft, setOwnerProfileDraft] = useState(null)
+  const [isSavingOwnerProfile, setIsSavingOwnerProfile] = useState(false)
+  const [ownerProfileFeedback, setOwnerProfileFeedback] = useState(null)
 
-  const resetSettings = () => {
-    setPreferences(structuredClone(settingsDefaults))
+  useEffect(() => {
+    setProfileSnapshot({ userId: auth.userId, value: sessionName })
+    setProfileFeedback(null)
+  }, [auth.userId, sessionName])
+
+  useEffect(() => {
+    const userId = auth.userId
+    const canCheckOwner = !auth.isLoading && auth.isAuthenticated && auth.user && auth.isAnonymous === false
+    setOwnerProfileState({ userId, status: canCheckOwner ? 'loading' : 'idle', profile: null })
+    setOwnerProfileDraft(null)
+    setOwnerProfileFeedback(null)
+    setIsSavingOwnerProfile(false)
+    if (!canCheckOwner) return undefined
+
+    const controller = new AbortController()
+    fetchOwnerProfile({ signal: controller.signal }).then((profile) => {
+      if (controller.signal.aborted) return
+      setOwnerProfileState({ userId, status: profile ? 'ready' : 'not_owner', profile })
+      setOwnerProfileDraft(profile)
+    }).catch(() => {
+      if (!controller.signal.aborted) setOwnerProfileState({ userId, status: 'error', profile: null })
+    })
+    return () => controller.abort()
+  }, [auth.isAuthenticated, auth.isAnonymous, auth.isLoading, auth.user, auth.userId])
+
+  const updateGeneral = (field, value) => setPreferences((current) => ({
+    ...current,
+    general: { ...current.general, [field]: value },
+  }))
+
+  const resetSettings = () => setPreferences(structuredClone(settingsDefaults))
+
+  const saveProfileName = async (event) => {
+    event.preventDefault()
+    if (isSavingProfile || typeof auth.updateProfileName !== 'function') return
+    setIsSavingProfile(true)
+    setProfileFeedback(null)
+    const result = await auth.updateProfileName(profileName)
+    setIsSavingProfile(false)
+    if (result?.success) {
+      setProfileSnapshot({ userId: auth.userId, value: result.displayName })
+      setProfileFeedback({ success: true, message: 'Your profile name was saved to your Supabase account.' })
+    } else {
+      setProfileFeedback({ success: false, message: result?.error || 'Your profile name could not be updated.' })
+    }
+  }
+
+  const saveOwnerInformation = async (event) => {
+    event.preventDefault()
+    const userId = auth.userId
+    if (isSavingOwnerProfile || !ownerProfileDraft || ownerProfileState.userId !== userId) return
+    setIsSavingOwnerProfile(true)
+    setOwnerProfileFeedback(null)
+    try {
+      const saved = await saveOwnerProfile(ownerProfileDraft)
+      if (auth.userId !== userId || auth.isAnonymous !== false) return
+      setOwnerProfileState({ userId, status: 'ready', profile: saved })
+      setOwnerProfileDraft(saved)
+      setOwnerProfileFeedback({ success: true, message: 'Owner information was saved securely to NEXUS storage.' })
+    } catch (error) {
+      if (auth.userId === userId) setOwnerProfileFeedback({ success: false, message: error.message || 'Owner information could not be saved.' })
+    } finally {
+      if (auth.userId === userId) setIsSavingOwnerProfile(false)
+    }
   }
 
   const accountIdentity = getAccountIdentityInfo(auth.user, auth.isAnonymous)
 
   return (
     <div className="mx-auto w-full max-w-5xl pb-10">
-      <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-[10px] font-medium uppercase tracking-[0.2em] text-nexus-cyan/70">Workspace preferences</p><h2 className="mt-2 text-2xl font-semibold tracking-tight text-white">Settings</h2><p className="mt-2 text-xs text-nexus-muted">Make your NEXUS workspace feel like yours.</p></div><button type="button" onClick={resetSettings} className="flex items-center gap-2 self-start rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[10px] text-slate-500 transition hover:border-white/15 hover:text-slate-200 sm:self-auto"><RotateCcw size={12} />Reset preferences</button></div>
+      <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div><p className="text-[10px] font-medium uppercase tracking-[0.2em] text-nexus-cyan/70">Workspace preferences</p><h2 className="mt-2 text-2xl font-semibold tracking-tight text-white">Settings</h2><p className="mt-2 text-xs text-nexus-muted">Make your NEXUS workspace feel like yours.</p></div>
+        <button type="button" onClick={resetSettings} className="flex min-h-11 items-center gap-2 self-start rounded-lg border border-nexus-subtle bg-white/[0.025] px-3 text-[10px] text-slate-500 transition hover:border-nexus-border hover:text-slate-200 sm:self-auto"><RotateCcw size={12} />Reset preferences</button>
+      </div>
 
       <div className="space-y-6">
         <SettingsSection icon={UserRound} title="Account information" description="Details from your current Supabase session" delay={0}>
@@ -37,28 +114,66 @@ export default function SettingsPage({ onNavigate }) {
                 : <dl className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
                   <div><dt className="text-[9px] text-slate-600">Email</dt><dd className="mt-1 break-all text-xs text-slate-200">{auth.user.email || 'No email attached to this account'}</dd></div>
                   <div><dt className="text-[9px] text-slate-600">Account type</dt><dd className="mt-1 text-xs text-slate-200">{accountIdentity.label}</dd></div>
+                  <div className="sm:col-span-2"><dt className="text-[9px] text-slate-600">Profile name</dt><dd className="mt-1 text-xs text-slate-200">{sessionName || 'No profile name set'}</dd></div>
                 </dl>}
-            {auth.isAuthenticated && <button type="button" onClick={() => onNavigate?.('Account')} className="min-h-11 shrink-0 rounded-lg border border-white/[0.08] px-3 text-[10px] text-slate-300 transition hover:border-nexus-cyan/25 hover:text-white">Manage account</button>}
+            {auth.isAuthenticated && <button type="button" onClick={() => onNavigate?.('Account')} className="min-h-11 shrink-0 rounded-lg border border-nexus-subtle px-3 text-[10px] text-slate-300 transition hover:border-nexus-cyan/25 hover:text-white">Manage account</button>}
           </div>
+          {!auth.isLoading && auth.isAuthenticated && <form onSubmit={saveProfileName} className="grid gap-2 border-t border-nexus-subtle py-4 sm:grid-cols-[1fr_auto] sm:items-end">
+            <label className="block text-[9px] text-slate-500" htmlFor="settings-profile-name">Edit profile name
+              <input id="settings-profile-name" value={profileName} maxLength={80} onChange={(event) => { setProfileSnapshot({ userId: auth.userId, value: event.target.value }); setProfileFeedback(null) }} disabled={isSavingProfile} placeholder="Your name" className="mt-1 h-11 w-full rounded-lg border border-nexus-subtle bg-black/15 px-3 text-xs text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:opacity-60" />
+            </label>
+            <button type="submit" disabled={isSavingProfile || !profileName.trim()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-nexus-cyan/20 bg-nexus-cyan/[0.05] px-4 text-[10px] text-nexus-cyan disabled:cursor-not-allowed disabled:opacity-50">{isSavingProfile && <LoaderCircle size={13} className="animate-spin" />}{isSavingProfile ? 'Saving…' : 'Save profile name'}</button>
+            {profileFeedback && <p role={profileFeedback.success ? 'status' : 'alert'} className={`text-[10px] sm:col-span-2 ${profileFeedback.success ? 'text-emerald-300' : 'text-rose-300'}`}>{profileFeedback.message}</p>}
+          </form>}
         </SettingsSection>
+
+        {!auth.isLoading && auth.isAuthenticated && auth.isAnonymous === false
+          && ownerProfileState.userId === auth.userId && ownerProfileState.status !== 'not_owner'
+          && <SettingsSection icon={ShieldCheck} title="NEXUS owner profile" description="Creator context is available only to the server-configured permanent owner account" delay={0.03}>
+            {ownerProfileState.status === 'loading' && <p role="status" className="py-4 text-xs text-slate-500">Checking owner profile access…</p>}
+            {ownerProfileState.status === 'error' && <p role="alert" className="py-4 text-xs text-rose-300">Owner profile is temporarily unavailable. Check the backend owner UUID configuration and try again.</p>}
+            {ownerProfileState.status === 'ready' && ownerProfileDraft && <form onSubmit={saveOwnerInformation} className="grid gap-4 py-4 sm:grid-cols-2">
+              <p className="text-[10px] leading-5 text-slate-500 sm:col-span-2">These details are stored in the backend database and supplied to AI Chat only for this verified owner account. They are not shared with other accounts.</p>
+              {[
+                ['name', 'Name', 120], ['role', 'Role', 120],
+                ['project', 'Project', 160], ['education', 'Education', 200],
+              ].map(([field, label, maxLength]) => <label key={field} className="block text-[9px] text-slate-500" htmlFor={`owner-profile-${field}`}>
+                {label}
+                <input id={`owner-profile-${field}`} value={ownerProfileDraft[field]} maxLength={maxLength} disabled={isSavingOwnerProfile}
+                  onChange={(event) => { setOwnerProfileDraft((current) => ({ ...current, [field]: event.target.value })); setOwnerProfileFeedback(null) }}
+                  className="mt-1 h-11 w-full rounded-lg border border-nexus-subtle bg-black/15 px-3 text-xs text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:opacity-60" />
+              </label>)}
+              <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+                <button type="submit" disabled={isSavingOwnerProfile || !['name', 'role', 'project', 'education'].every((field) => ownerProfileDraft[field]?.trim())}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-nexus-cyan/20 bg-nexus-cyan/[0.05] px-4 text-[10px] text-nexus-cyan disabled:cursor-not-allowed disabled:opacity-50">
+                  {isSavingOwnerProfile && <LoaderCircle size={13} className="animate-spin" />}{isSavingOwnerProfile ? 'Saving…' : 'Save owner information'}
+                </button>
+                {ownerProfileFeedback && <p role={ownerProfileFeedback.success ? 'status' : 'alert'} className={`text-[10px] ${ownerProfileFeedback.success ? 'text-emerald-300' : 'text-rose-300'}`}>{ownerProfileFeedback.message}</p>}
+              </div>
+            </form>}
+          </SettingsSection>}
 
         <SettingsSection icon={Palette} title="Appearance" description="Choose the atmosphere for your workspace" delay={0.06}>
-          <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-3">{appearanceOptions.map((option) => { const selected = preferences.appearance === option.id; return <button key={option.id} type="button" aria-pressed={selected} onClick={() => setPreferences((current) => ({ ...current, appearance: option.id }))} className={`rounded-xl border p-3 text-left transition ${selected ? 'border-nexus-cyan/25 bg-nexus-cyan/[0.045]' : 'border-white/[0.06] bg-black/[0.08] hover:border-white/[0.13]'}`}><div className="mb-3 flex h-14 gap-1 overflow-hidden rounded-lg border border-white/[0.05] p-1" style={{ background: option.swatches[0] }}><span className="w-1/4 rounded bg-white/[0.06]" /><span className="flex-1 rounded p-2"><span className="block h-2 w-2/3 rounded" style={{ background: option.swatches[1] }} /><span className="mt-2 block h-4 rounded border border-white/[0.07] bg-white/[0.04]" /></span><span className="w-1/5 rounded" style={{ background: `${option.swatches[2]}25` }} /></div><span className="flex items-center justify-between"><span><span className="block text-[10px] font-medium text-slate-200">{option.label}</span><span className="mt-1 block text-[9px] text-slate-600">{option.description}</span></span>{selected && <Check size={13} className="text-nexus-cyan" />}</span></button> })}</div>
+          <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-3">{appearanceOptions.map((option) => {
+            const selected = preferences.appearance === option.id
+            return <button key={option.id} type="button" aria-pressed={selected} onClick={() => setPreferences((current) => ({ ...current, appearance: option.id }))} className={`rounded-xl border p-3 text-left transition ${selected ? 'border-nexus-cyan/25 bg-nexus-cyan/[0.045]' : 'border-nexus-subtle bg-black/[0.08] hover:border-nexus-border'}`}>
+              <div className="mb-3 flex h-14 gap-1 overflow-hidden rounded-lg border border-nexus-subtle p-1" style={{ background: option.swatches[0] }}><span className="w-1/4 rounded bg-white/[0.06]" /><span className="flex-1 rounded p-2"><span className="block h-2 w-2/3 rounded" style={{ background: option.swatches[1] }} /><span className="mt-2 block h-4 rounded border border-nexus-subtle bg-white/[0.04]" /></span><span className="w-1/5 rounded" style={{ background: `${option.swatches[2]}25` }} /></div>
+              <span className="flex items-center justify-between"><span><span className="block text-[10px] font-medium text-slate-200">{option.label}</span><span className="mt-1 block text-[9px] text-slate-600">{option.description}</span></span>{selected && <Check size={13} className="text-nexus-cyan" />}</span>
+            </button>
+          })}</div>
         </SettingsSection>
 
-        <SettingsSection icon={Bell} title="Notifications" description="Saved notification preferences; delivery is not configured" delay={0.12}>
-          <SettingsToggle title="Product updates" description="Local preference only. NEXUS does not send these notifications." checked={preferences.notifications.product} onChange={(value) => updateNotification('product', value)} />
-          <SettingsToggle title="Activity summaries" description="Local preference only. No scheduled summary service is connected." checked={preferences.notifications.activity} onChange={(value) => updateNotification('activity', value)} />
-          <SettingsToggle title="Tips and recommendations" description="Local preference only. NEXUS does not send these notifications." checked={preferences.notifications.tips} onChange={(value) => updateNotification('tips', value)} />
+        <SettingsSection icon={Bell} title="Notifications" description="Notification delivery is not available" delay={0.12}>
+          <p className="py-4 text-xs leading-5 text-slate-500">NEXUS has no email, push, or scheduled notification service connected, so notification controls are unavailable.</p>
         </SettingsSection>
 
         <SettingsSection icon={Settings2} title="General" description="Fine tune how the workspace behaves" delay={0.18}>
           <SettingsToggle title="Compact interface" description="Use a tighter layout for lists and panels." checked={preferences.general.compact} onChange={(value) => updateGeneral('compact', value)} />
           <SettingsToggle title="Enter to send messages" description="Press Enter to send, or Shift + Enter for a new line." checked={preferences.general.enterToSend} onChange={(value) => updateGeneral('enterToSend', value)} />
-          <label className="flex flex-wrap items-center justify-between gap-3 py-4"><span><span className="block text-[11px] font-medium text-slate-300">Language</span><span className="mt-1 block text-[9px] text-slate-600">Language used for your interface.</span></span><select value={preferences.general.language} onChange={(event) => updateGeneral('language', event.target.value)} className="h-11 max-w-full rounded-lg border border-white/[0.08] bg-[#111321] px-3 text-[10px] text-slate-300 outline-none focus:border-nexus-purple/35"><option>English (US)</option><option>English (UK)</option><option>Hindi</option><option>日本語</option></select></label>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4"><span><span className="block text-[11px] font-medium text-slate-300">Interface language</span><span className="mt-1 block text-[9px] text-slate-600">Language selection is unavailable; the interface currently uses English (US).</span></span><span aria-disabled="true" className="flex h-11 items-center rounded-lg border border-nexus-subtle bg-black/10 px-3 text-[10px] text-slate-500">English (US)</span></div>
         </SettingsSection>
 
-        <div className="flex items-center gap-2 px-1 text-[9px] text-slate-600"><MonitorCog size={12} />Preferences are stored locally in a namespace for your signed-in UUID. Notification settings do not trigger delivery.</div>
+        <div className="flex items-center gap-2 px-1 text-[9px] text-slate-600"><MonitorCog size={12} />Preferences are stored locally in a namespace for your signed-in UUID. Guest accounts retain their preferences when converted because the UUID is preserved.</div>
       </div>
     </div>
   )

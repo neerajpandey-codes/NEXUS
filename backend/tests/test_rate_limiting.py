@@ -19,10 +19,20 @@ from app.core.rate_limiting import (
 )
 from app.core.supabase_auth import VerifiedUser
 from app.main import app
+from app.services.guest_chat_quota import GuestChatQuotaStore
 
 
 USER_A = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 USER_B = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+
+
+@pytest.fixture(autouse=True)
+def isolated_guest_quota(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    monkeypatch.setattr(
+        chat_route,
+        "guest_chat_quota_store",
+        GuestChatQuotaStore(tmp_path / "rate-limit-test.sqlite3"),
+    )
 
 
 def test_requests_below_limit_succeed_and_excess_returns_retry_after() -> None:
@@ -102,7 +112,7 @@ def test_chat_route_returns_429_header_and_keeps_users_independent(
             chat_rate_limit_window_seconds=45,
         ),
     )
-    monkeypatch.setattr(chat_route, "generate_gemini_reply", Mock(return_value="Test response"))
+    monkeypatch.setattr(chat_route, "generate_chat_reply", Mock(return_value="Test response"))
     identities = {"guest-token": VerifiedUser(USER_A, True), "user-token": VerifiedUser(USER_B, False)}
     monkeypatch.setattr(dependencies, "verify_supabase_access_token", identities.__getitem__)
 

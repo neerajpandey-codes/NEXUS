@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core import config
+from app.schemas.tasks import TaskEditProposalResponse, TaskProposalResponse
 
 
 class DocumentContext(BaseModel):
@@ -35,6 +36,7 @@ class ChatHistoryTurn(BaseModel):
 
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=8000)
+    task_edit_pending: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -46,6 +48,8 @@ class ChatRequest(BaseModel):
     history: list[ChatHistoryTurn] = Field(default_factory=list, max_length=20)
     document_context: list[DocumentContext] = Field(default_factory=list, max_length=3)
     web_search: bool = False
+    model_id: str | None = Field(default=None, min_length=1, max_length=300)
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def validate_total_document_context(self) -> "ChatRequest":
@@ -57,6 +61,48 @@ class ChatRequest(BaseModel):
         if total_characters > maximum:
             raise ValueError(f"Combined document context is limited to {maximum} characters.")
         return self
+
+
+class CodingAssistantRequest(BaseModel):
+    """A bounded coding task; submitted code is treated as untrusted text."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    mode: Literal["generate_code", "explain_code", "debug_code", "refactor_code"]
+    language: str = Field(min_length=1, max_length=40)
+    code: str = Field(default="", max_length=24_000)
+    instruction: str = Field(default="", max_length=8_000)
+    model_id: str | None = Field(default=None, min_length=1, max_length=300)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, value: str) -> str:
+        supported = {
+            "python", "javascript", "typescript", "java", "c", "c++", "c#", "go",
+            "rust", "php", "ruby", "swift", "kotlin", "sql", "html", "css", "bash",
+        }
+        normalized = value.strip().lower()
+        if normalized not in supported:
+            raise ValueError("Choose a supported programming language.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_task_content(self) -> "CodingAssistantRequest":
+        if len(self.code) + len(self.instruction) > 30_000:
+            raise ValueError("Combined code and instructions are limited to 30,000 characters.")
+        if self.mode == "generate_code":
+            if not self.instruction:
+                raise ValueError("Describe the code you want generated.")
+        elif not self.code:
+            raise ValueError("Provide code to analyze.")
+        if self.mode == "debug_code" and not self.instruction:
+            raise ValueError("Describe the error or unexpected behavior.")
+        return self
+
+
+class CodingAssistantResponse(BaseModel):
+    response: str = Field(min_length=1, max_length=30_000)
+    guest_messages_remaining: int | None = Field(default=None, ge=0)
 
 
 class ChatSource(BaseModel):
@@ -87,11 +133,61 @@ class ChatResponse(BaseModel):
 
     response: str
     sources: list[ChatSource] = Field(default_factory=list, max_length=10)
+    guest_messages_remaining: int | None = Field(default=None, ge=0)
+    task_proposal: TaskProposalResponse | None = None
+    task_edit_proposal: TaskEditProposalResponse | None = None
+    task_edit_pending: bool | None = None
+
+
+class ChatQuotaResponse(BaseModel):
+    """Safe quota status for the authenticated account; no identity is returned."""
+
+    is_guest_limited: bool
+    limit: int | None = Field(default=None, ge=1)
+    used: int | None = Field(default=None, ge=0)
+    remaining: int | None = Field(default=None, ge=0)
 
 
 class ConfiguredChatModelResponse(BaseModel):
     """Safe, read-only identity of the chat model configured on this server."""
 
     provider: str
+    model_id: str | None = None
+    configuration_status: Literal["configured", "not_configured"] = "not_configured"
+
+
+class ProviderConfiguration(BaseModel):
+    """Safe server-selected provider configuration without credentials."""
+
+    provider_id: str | None = None
+    model_id: str | None = None
+    configuration_status: Literal["configured", "not_configured", "unsupported_configuration"]
+    availability_status: Literal["not_verified"] = "not_verified"
+
+
+class WorkspaceProviderStatusResponse(BaseModel):
+    chat: ProviderConfiguration
+    image: ProviderConfiguration
+
+
+class ChatModelInfo(BaseModel):
+    selection_id: str
+    provider_id: str
+    provider_name: str
     model_id: str
-    configuration_status: str = "configured"
+    display_name: str
+    capabilities: list[Literal["chat", "history", "pdf_context", "web_search"]]
+    configured: bool
+
+
+class ChatProviderInfo(BaseModel):
+    provider_id: str
+    display_name: str
+    configured: bool
+    configuration_message: str
+
+
+class ChatModelRegistryResponse(BaseModel):
+    models: list[ChatModelInfo]
+    providers: list[ChatProviderInfo]
+    default_model_id: str | None = None

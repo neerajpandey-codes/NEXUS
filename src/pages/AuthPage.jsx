@@ -7,7 +7,7 @@ import { createAuthFormActions, createGoogleOAuthAction, createPasswordResetActi
 import { supabase, supabaseConfigurationError } from '../lib/supabase.js'
 import { useModalFocus } from '../hooks/useModalFocus.js'
 
-const inputClass = 'mt-2 min-h-12 w-full rounded-xl border border-white/[0.09] bg-[#090b18]/75 px-4 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-nexus-cyan/40 focus:ring-2 focus:ring-nexus-cyan/10'
+const inputClass = 'nexus-control mt-2 min-h-12 w-full rounded-xl border border-nexus-border bg-nexus-input/75 px-4 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-nexus-cyan/40 focus:ring-2 focus:ring-nexus-cyan/10'
 const buttonClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50'
 
 export default function AuthPage({ onNavigate, initialMode = 'login' }) {
@@ -414,7 +414,7 @@ export default function AuthPage({ onNavigate, initialMode = 'login' }) {
               {isSettingGuestPassword ? 'Securing account...' : 'Set password'}
             </button>}
           </form>
-          <button type="button" onClick={() => onNavigate('Dashboard')} className={`${buttonClass} mt-4 w-full border-white/[0.09] bg-white/[0.025] text-slate-300 hover:bg-white/[0.06]`}><ArrowLeft size={14} /> Return to workspace</button>
+          <button type="button" onClick={() => onNavigate('Dashboard')} className={`${buttonClass} mt-4 w-full border-nexus-border bg-white/[0.025] text-slate-300 hover:bg-white/[0.06]`}><ArrowLeft size={14} /> Return to workspace</button>
         </div>
       </GlassCard>
     </motion.section>
@@ -470,7 +470,7 @@ export default function AuthPage({ onNavigate, initialMode = 'login' }) {
           {auth.emailGuestLinkResult && !auth.emailGuestLinkResult.verified && <p role={auth.emailGuestLinkResult.success ? 'status' : 'alert'} className={`mt-3 text-xs leading-5 ${auth.emailGuestLinkResult.success ? 'text-emerald-200' : 'text-rose-200'}`}>{auth.emailGuestLinkResult.message}</p>}
           <form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={handleEmailLink}>
             <label htmlFor="guest-link-email" className="sr-only">Email to link to this guest account</label>
-            <input id="guest-link-email" type="email" autoComplete="email" inputMode="email" value={guestLinkEmail} onChange={(event) => setGuestLinkEmail(event.target.value)} placeholder="you@example.com" className="min-h-11 min-w-0 flex-1 rounded-xl border border-white/[0.09] bg-[#090b18]/75 px-4 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-nexus-cyan/40 focus:ring-2 focus:ring-nexus-cyan/10" disabled={isLinkingEmail || isSubmitting || isLinkingGoogle} />
+            <input id="guest-link-email" type="email" autoComplete="email" inputMode="email" value={guestLinkEmail} onChange={(event) => setGuestLinkEmail(event.target.value)} placeholder="you@example.com" className="min-h-11 min-w-0 flex-1 rounded-xl border border-nexus-border bg-nexus-input/75 px-4 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-nexus-cyan/40 focus:ring-2 focus:ring-nexus-cyan/10" disabled={isLinkingEmail || isSubmitting || isLinkingGoogle} />
             <button type="submit" disabled={isLinkingEmail || isSubmitting || isLinkingGoogle || auth.isLoading} className={`${buttonClass} shrink-0 border-nexus-cyan/20 bg-nexus-cyan/[0.07] text-nexus-cyan hover:bg-nexus-cyan/[0.12]`}>
               {isLinkingEmail ? <LoaderCircle size={14} className="animate-spin" /> : <LockKeyhole size={14} />}
               {isLinkingEmail ? 'Sending...' : 'Verify email'}
@@ -479,7 +479,7 @@ export default function AuthPage({ onNavigate, initialMode = 'login' }) {
           {emailLinkNotice && <p role="status" className="mt-3 text-xs leading-5 text-emerald-200">{emailLinkNotice}</p>}
         </section>}
 
-        <div role="tablist" aria-label="Authentication options" className="grid grid-cols-2 rounded-xl border border-white/[0.07] bg-black/20 p-1">
+        <div role="tablist" aria-label="Authentication options" className="grid grid-cols-2 rounded-xl border border-nexus-subtle bg-black/20 p-1">
           {[['login', 'Sign in'], ['signup', 'Create account']].map(([value, label]) => <button key={value} role="tab" type="button" aria-selected={mode === value} disabled={isStartingGoogle || isLinkingGoogle} onClick={() => { setMode(value); clearFeedback() }} className={`min-h-10 rounded-lg text-xs font-medium transition disabled:opacity-50 ${mode === value ? 'bg-white/[0.09] text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}>{label}</button>)}
         </div>
 
@@ -512,7 +512,7 @@ export default function AuthPage({ onNavigate, initialMode = 'login' }) {
           </button>
         </form>
 
-        <button type="button" onClick={handleGoogleClick} disabled={isStartingGoogle || isLinkingGoogle || isSubmitting || auth.isLoading || isStartingGuest} className={`${buttonClass} mt-4 w-full border-white/[0.12] bg-white/[0.04] text-slate-100 hover:bg-white/[0.08]`}>
+        <button type="button" onClick={handleGoogleClick} disabled={isStartingGoogle || isLinkingGoogle || isSubmitting || auth.isLoading || isStartingGuest} className={`${buttonClass} mt-4 w-full border-nexus-border bg-nexus-panel text-slate-100 hover:bg-nexus-hover`}>
           {isStartingGoogle ? <LoaderCircle size={15} className="animate-spin" /> : <span aria-hidden="true" className="grid h-5 w-5 place-items-center rounded-full bg-white text-[13px] font-bold text-[#4285F4]">G</span>}
           {isStartingGoogle ? 'Connecting to Google...' : 'Continue with Google'}
         </button>
@@ -523,20 +523,20 @@ export default function AuthPage({ onNavigate, initialMode = 'login' }) {
         </button>}
 
         <div className="my-5 flex items-center gap-3 text-[9px] uppercase tracking-[0.18em] text-slate-600"><span className="h-px flex-1 bg-white/[0.07]" />or<span className="h-px flex-1 bg-white/[0.07]" /></div>
-        <button type="button" onClick={continueAsGuest} disabled={isStartingGuest || isSubmitting || isStartingGoogle || isLinkingGoogle || auth.isLoading} className={`${buttonClass} w-full border-white/[0.09] bg-white/[0.025] text-slate-300 hover:bg-white/[0.06]`}>
+        <button type="button" onClick={continueAsGuest} disabled={isStartingGuest || isSubmitting || isStartingGoogle || isLinkingGoogle || auth.isLoading} className={`${buttonClass} w-full border-nexus-border bg-white/[0.025] text-slate-300 hover:bg-white/[0.06]`}>
           {isStartingGuest ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowLeft size={14} />}
           {isStartingGuest ? 'Opening guest workspace...' : auth.isAuthenticated ? 'Return to workspace' : 'Continue as guest'}
         </button>
         {supabaseConfigurationError && <p role="status" className="mt-4 text-center text-[10px] leading-5 text-amber-200/75">Authentication is not configured yet. Add the Supabase settings to the local environment and restart Vite.</p>}
 
         <AnimatePresence>
-          {pendingSwitch && <motion.div ref={guestSwitchDialogRef} role="dialog" aria-modal="true" aria-labelledby="guest-switch-title" tabIndex={-1} className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-[#070914]/95 p-4 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="w-full max-w-sm rounded-2xl border border-amber-200/15 bg-[#101321] p-5 shadow-2xl sm:p-6">
+          {pendingSwitch && <motion.div ref={guestSwitchDialogRef} role="dialog" aria-modal="true" aria-labelledby="guest-switch-title" tabIndex={-1} className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-nexus-background/95 p-4 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="w-full max-w-sm rounded-2xl border border-amber-200/15 bg-nexus-elevated p-5 shadow-2xl sm:p-6">
               <div className="grid h-10 w-10 place-items-center rounded-xl border border-amber-200/15 bg-amber-200/[0.06] text-amber-100"><UserRound size={18} /></div>
               <h2 id="guest-switch-title" className="mt-4 text-base font-semibold text-white">Switch from guest session?</h2>
               <p className="mt-2 text-xs leading-5 text-slate-400">Continuing will {pendingSwitch.mode === 'google' ? 'redirect you to Google to sign in' : `submit your ${pendingSwitch.mode === 'login' ? 'sign-in' : 'sign-up'} request`}. It may replace this guest session. Guest data will not be merged into the account.</p>
               <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                <button ref={stayGuestButtonRef} type="button" onClick={cancelGuestSwitch} className={`${buttonClass} border-white/[0.1] bg-white/[0.025] text-slate-300 hover:bg-white/[0.07]`}>Stay as guest</button>
+                <button ref={stayGuestButtonRef} type="button" onClick={cancelGuestSwitch} className={`${buttonClass} border-nexus-border bg-white/[0.025] text-slate-300 hover:bg-white/[0.07]`}>Stay as guest</button>
                 <button type="button" onClick={confirmGuestSwitch} disabled={isSubmitting || isStartingGoogle} className={`${buttonClass} border-amber-200/20 bg-amber-200/[0.1] text-amber-50 hover:bg-amber-200/[0.16]`}>{isSubmitting || isStartingGoogle ? 'Please wait...' : pendingSwitch.mode === 'google' ? 'Continue to Google' : 'Continue'} </button>
               </div>
             </div>
@@ -556,7 +556,7 @@ function AccountDetails({ auth, resetSupported, isRequestingReset = false, onRes
       ? metadata.name.trim()
       : null
   const accountType = getAccountIdentityInfo(user, auth.isAnonymous).label
-  return <section aria-labelledby="account-details-title" className={`${compact ? 'mb-5' : ''} rounded-2xl border border-white/[0.08] bg-black/[0.12] p-4 sm:p-5`}>
+  return <section aria-labelledby="account-details-title" className={`${compact ? 'mb-5' : ''} rounded-2xl border border-nexus-subtle bg-black/[0.12] p-4 sm:p-5`}>
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 flex-1">
         <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-nexus-cyan/75">Account details</p>
@@ -567,12 +567,12 @@ function AccountDetails({ auth, resetSupported, isRequestingReset = false, onRes
           <div className="sm:col-span-2"><dt className="text-[9px] text-slate-600">User ID</dt><dd className="mt-1 break-all font-mono text-[10px] text-slate-500">{user?.id || 'Unavailable'}</dd></div>
         </dl>
       </div>
-      <button type="button" onClick={onSignOut} disabled={isSigningOut} className={`${buttonClass} shrink-0 border-white/[0.1] bg-white/[0.025] text-slate-300 hover:bg-white/[0.07]`}>
+      <button type="button" onClick={onSignOut} disabled={isSigningOut} className={`${buttonClass} shrink-0 border-nexus-border bg-white/[0.025] text-slate-300 hover:bg-white/[0.07]`}>
         {isSigningOut ? <LoaderCircle size={14} className="animate-spin" /> : <LogOut size={14} />}
         {isSigningOut ? 'Signing out…' : 'Sign out'}
       </button>
     </div>
-    <div className="mt-4 border-t border-white/[0.06] pt-4">
+    <div className="mt-4 border-t border-nexus-subtle pt-4">
       {!compact && (resetSupported
         ? <button type="button" onClick={onReset} disabled={isRequestingReset} className={`${buttonClass} border-nexus-cyan/20 bg-nexus-cyan/[0.055] text-nexus-cyan`}>
           {isRequestingReset ? <LoaderCircle size={14} className="animate-spin" /> : <MailCheck size={14} />}

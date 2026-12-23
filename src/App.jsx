@@ -8,6 +8,11 @@ import AnalyticsPage from './pages/AnalyticsPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
 import ImageStudioPage from './pages/ImageStudioPage.jsx'
 import AuthPage from './pages/AuthPage.jsx'
+import CodingAssistantPage from './pages/CodingAssistantPage.jsx'
+import PresentationGeneratorPage from './pages/PresentationGeneratorPage.jsx'
+import TasksPage from './pages/TasksPage.jsx'
+import PersonalMemoryPage from './pages/PersonalMemoryPage.jsx'
+import PdfToolsPage from './pages/PdfToolsPage.jsx'
 import { SettingsPreferencesProvider } from './hooks/useSettingsPreferences.js'
 import { useAuth } from './context/AuthContext.js'
 import { openDashboardPrompt } from './lib/dashboardWorkspace.js'
@@ -52,7 +57,7 @@ export default function App() {
       conversationId,
       ownerUserId: auth.userId,
     })
-    setActivePage('AI Chat')
+    setActivePage('AI Assistant')
   }
 
   const consumeChatLaunch = (requestId) => {
@@ -83,7 +88,10 @@ export default function App() {
       </div>}
       <AppLayout activePage={activePage} onNavigate={setActivePage}>
         {activePage === 'Dashboard' ? <DashboardHero onNavigate={setActivePage} onPromptLaunch={launchDashboardChat} />
-          : activePage === 'AI Chat' ? <ChatPage launchRequest={chatLaunchRequest} onLaunchConsumed={consumeChatLaunch} />
+          : activePage === 'AI Assistant' || activePage === 'AI Chat' ? <ChatPage launchRequest={chatLaunchRequest} onLaunchConsumed={consumeChatLaunch} onNavigate={setActivePage} />
+            : activePage === 'My Tasks' ? <TasksPage onNavigate={setActivePage} />
+              : activePage === 'Personal Memory' ? <PersonalMemoryPage />
+                : activePage === 'PDF Tools' ? <PdfToolsPage onNavigate={setActivePage} />
             : activePage === 'Image Studio' ? <ImageStudioPage
               studioState={visibleImageStudioState}
               onStudioStateChange={(updates) => setImageStudioState((current) => ({
@@ -92,7 +100,9 @@ export default function App() {
                 ownerUserId: auth.userId,
               }))}
             />
-            : activePage === 'Models' ? <ModelsPage />
+            : activePage === 'Coding Assistant' ? <CodingAssistantPage key={auth.userId} onNavigate={setActivePage} />
+              : activePage === 'Presentations' ? <PresentationGeneratorPage key={auth.userId} onNavigate={setActivePage} />
+                : activePage === 'Models' ? <ModelsPage />
               : activePage === 'Analytics' ? <AnalyticsPage />
                 : activePage === 'Settings' ? <SettingsPage onNavigate={setActivePage} />
                   : activePage === 'Account' ? <AuthPage onNavigate={setActivePage} />

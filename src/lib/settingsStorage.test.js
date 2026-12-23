@@ -26,6 +26,15 @@ test('settings persistence is isolated by authenticated UUID and switches withou
   assert.equal(readSettingsPreferences(USER_B, storage).general.compact, false)
 })
 
+test('selected chat models persist by user and do not leak when switching accounts', () => {
+  const storage = memoryStorage()
+  writeSettingsPreferences(USER_A, { general: { chatModelId: 'openai_compatible:model-a' } }, storage)
+  writeSettingsPreferences(USER_B, { general: { chatModelId: 'google_gemini:model-b' } }, storage)
+  assert.equal(readSettingsPreferences(USER_A, storage).general.chatModelId, 'openai_compatible:model-a')
+  assert.equal(readSettingsPreferences(USER_B, storage).general.chatModelId, 'google_gemini:model-b')
+  assert.equal(readSettingsPreferences(null, storage).general.chatModelId, null)
+})
+
 test('guest UUID preferences persist separately from signed-out local settings', () => {
   const storage = memoryStorage()
   const guestKey = getSettingsStorageKey(USER_A)

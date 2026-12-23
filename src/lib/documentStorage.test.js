@@ -110,7 +110,7 @@ test('extracted text is associated with its owner and conversation in IndexedDB'
   await saveExtractedDocument(USER_A, 'conversation-a', source, indexedDB)
 
   assert.deepEqual(await loadConversationDocuments(USER_A, 'conversation-a', indexedDB), [
-    { ...source, ownerUserId: USER_A, conversationId: 'conversation-a', key: `["${USER_A}","conversation-a","doc-a"]` },
+    { ...source, processingStatus: 'ready', pages: [], chunks: [], ownerUserId: USER_A, conversationId: 'conversation-a', key: `["${USER_A}","conversation-a","doc-a"]` },
   ])
   assert.deepEqual(await loadConversationDocuments(USER_A, 'conversation-b', indexedDB), [])
 })
@@ -194,6 +194,33 @@ test('request context uses multiple documents belonging only to the active conve
     { document_id: 'doc-b', filename: 'doc-b.pdf', extracted_text: 'B text' },
   ])
   assert.equal(JSON.stringify(context).includes('Private B text'), false)
+})
+
+test('page-aware retrieval only reads selected owner and conversation chunks', async () => {
+  const indexedDB = new FakeIndexedDB()
+  const own = {
+    ...document('doc-a', 'Unrelated old text.'),
+    chunks: [{ chunkId: 'a-1', pageNumber: 3, extractionMethod: 'ocr', text: 'The contract renews each September.' }],
+  }
+  const privateOtherUser = {
+    ...document('doc-b', 'Private account data.'),
+    chunks: [{ chunkId: 'b-1', pageNumber: 8, extractionMethod: 'selectable_text', text: 'The password is not part of this account.' }],
+  }
+  await saveExtractedDocument(USER_A, 'conversation-a', own, indexedDB)
+  await saveExtractedDocument(USER_B, 'conversation-a', privateOtherUser, indexedDB)
+
+  const context = await getConversationDocumentContext(
+    USER_A,
+    'conversation-a',
+    [own],
+    indexedDB,
+    { query: 'When does the contract renew?' },
+  )
+
+  assert.equal(context.length, 1)
+  assert.match(context[0].extracted_text, /page 3; extraction: ocr/)
+  assert.match(context[0].extracted_text, /each September/)
+  assert.equal(JSON.stringify(context).includes('password'), false)
 })
 
 test('removed documents are omitted from later request context', async () => {

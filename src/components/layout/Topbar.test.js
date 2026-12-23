@@ -13,9 +13,10 @@ const vite = await createServer({
   server: { middlewareMode: true, hmr: false },
   appType: 'custom',
 })
-const [{ default: Topbar }, { AuthContext }] = await Promise.all([
+const [{ default: Topbar }, { AuthContext }, { navigationItems }] = await Promise.all([
   vite.ssrLoadModule('/src/components/layout/Topbar.jsx'),
   vite.ssrLoadModule('/src/context/AuthContext.js'),
+  vite.ssrLoadModule('/src/components/layout/navigation.js'),
 ])
 after(async () => vite.close())
 
@@ -42,4 +43,14 @@ test('topbar compacts nonessential chrome at phone widths while keeping status a
 test('global page sizing does not enforce a wider minimum than a narrow viewport', async () => {
   const stylesheet = await readFile(new URL('../../index.css', import.meta.url), 'utf8')
   assert.match(stylesheet, /body\s*\{\s*min-width:\s*0;/)
+})
+
+test('primary navigation reflects the personal assistant structure while secondary tools remain available', () => {
+  const labels = navigationItems.map(({ label }) => label)
+  assert.equal(labels.includes('Research Assistant'), false)
+  assert.equal(labels.includes('Multi-Agent Workspace'), false)
+  for (const retained of ['Dashboard', 'AI Assistant', 'My Tasks', 'Personal Memory', 'PDF Tools', 'Image Studio', 'Settings', 'Coding Assistant', 'Presentations', 'Models', 'Analytics', 'Account']) {
+    assert.equal(labels.includes(retained), true)
+  }
+  assert.equal(labels.includes('AI Chat'), false)
 })

@@ -12,7 +12,7 @@ export default function ChatEmptyState({ onSuggest }) {
       <h2 className="mt-2 text-xl font-medium text-white sm:text-2xl">What can I help you with?</h2>
       <p className="mt-2 max-w-sm text-[11px] leading-5 text-slate-500">Explore an idea, work through a challenge, or turn a rough thought into a plan.</p>
       <div className="mt-6 grid w-full max-w-lg grid-cols-1 gap-2 sm:grid-cols-3">
-        {suggestedPrompts.map((prompt, index) => <motion.button key={prompt} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ delay: 0.1 + index * 0.07 }} type="button" onClick={() => onSuggest(prompt)} className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-3 text-left text-[10px] leading-4 text-slate-400 transition hover:border-nexus-purple/25 hover:bg-nexus-purple/[0.06] hover:text-slate-200">{prompt}</motion.button>)}
+        {suggestedPrompts.map((prompt, index) => <motion.button key={prompt} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ delay: 0.1 + index * 0.07 }} type="button" onClick={() => onSuggest(prompt)} className="rounded-xl border border-nexus-subtle bg-white/[0.025] px-3 py-3 text-left text-[10px] leading-4 text-slate-400 transition hover:border-nexus-purple/25 hover:bg-nexus-purple/[0.06] hover:text-slate-200">{prompt}</motion.button>)}
       </div>
     </div>
   )

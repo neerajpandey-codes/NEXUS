@@ -182,7 +182,7 @@ def test_invalid_signature_and_unknown_kid_are_rejected(auth_config):
         )
 
 
-def test_jwks_network_or_invalid_jwks_errors_are_reported_as_unavailable(auth_config, monkeypatch):
+def test_jwks_network_or_invalid_jwks_errors_are_reported_as_unavailable(auth_config, monkeypatch, caplog):
     private_key, _public_jwk = _rsa_key_and_jwk("active-key")
     token = _rsa_token(private_key)
     network_client = InMemoryJwksClient([{"keys": []}])
@@ -192,13 +192,42 @@ def test_jwks_network_or_invalid_jwks_errors_are_reported_as_unavailable(auth_co
 
         raise PyJWKClientConnectionError("private network detail")
 
+    caplog.set_level("WARNING", logger="app.core.supabase_auth")
     monkeypatch.setattr(network_client, "fetch_data", network_failure)
     with pytest.raises(SupabaseAuthUnavailableError):
         verify_supabase_access_token(token, config=auth_config, jwks_client=network_client)
+    assert "category=connection_error" in caplog.text
+    assert "exception_type=PyJWKClientConnectionError" in caplog.text
+    assert "private network detail" not in caplog.text
+    assert token not in caplog.text
 
     invalid_jwks_client = InMemoryJwksClient([{"invalid": "shape"}])
     with pytest.raises(SupabaseAuthUnavailableError):
         verify_supabase_access_token(token, config=auth_config, jwks_client=invalid_jwks_client)
+
+
+def test_jwks_upstream_http_status_is_logged_without_response_details(auth_config, monkeypatch, caplog):
+    from urllib.error import HTTPError
+    from jwt import PyJWKClientConnectionError
+
+    private_key, _public_jwk = _rsa_key_and_jwk("active-key")
+    token = _rsa_token(private_key)
+    client = InMemoryJwksClient([{"keys": []}])
+    caplog.set_level("WARNING", logger="app.core.supabase_auth")
+
+    def upstream_failure():
+        cause = HTTPError("https://private.example/jwks", 503, "private upstream detail", {}, None)
+        raise PyJWKClientConnectionError("private transport detail") from cause
+
+    monkeypatch.setattr(client, "fetch_data", upstream_failure)
+    with pytest.raises(SupabaseAuthUnavailableError):
+        verify_supabase_access_token(token, config=auth_config, jwks_client=client)
+
+    assert "stage=jwks" in caplog.text
+    assert "exception_type=HTTPError" in caplog.text
+    assert "upstream_status=503" in caplog.text
+    assert "private" not in caplog.text
+    assert token not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -340,8 +369,9 @@ def test_legacy_hs256_rejects_subject_mismatch_and_expired_claims(monkeypatch, a
 
 
 @pytest.mark.parametrize("status_code", [429, 500, 503])
-def test_legacy_auth_provider_errors_are_reported_as_unavailable(status_code, monkeypatch, auth_config):
+def test_legacy_auth_provider_errors_are_reported_as_unavailable(status_code, monkeypatch, auth_config, caplog):
     token = jwt.encode(_claims(), TEST_HS_SIGNING_SECRET, algorithm="HS256")
+    caplog.set_level("WARNING", logger="app.core.supabase_auth")
     monkeypatch.setattr(
         "app.core.supabase_auth.httpx.get",
         lambda *_args, **_kwargs: SimpleNamespace(status_code=status_code),
@@ -349,12 +379,16 @@ def test_legacy_auth_provider_errors_are_reported_as_unavailable(status_code, mo
 
     with pytest.raises(SupabaseAuthUnavailableError):
         verify_supabase_access_token(token, config=auth_config)
+    assert f"upstream_status={status_code}" in caplog.text
+    assert token not in caplog.text
+    assert TEST_PUBLISHABLE_KEY not in caplog.text
 
 
 def test_network_failures_are_safe_and_do_not_log_tokens_or_keys(
     monkeypatch, caplog, auth_config
 ):
     token = jwt.encode(_claims(), TEST_HS_SIGNING_SECRET, algorithm="HS256")
+    caplog.set_level("WARNING", logger="app.core.supabase_auth")
 
     def fail_request(*_args, **_kwargs):
         raise httpx.ConnectTimeout("request detail contains no credential")
@@ -364,6 +398,9 @@ def test_network_failures_are_safe_and_do_not_log_tokens_or_keys(
         verify_supabase_access_token(token, config=auth_config)
 
     assert "request detail" not in str(raised.value)
+    assert "category=connection_error" in caplog.text
+    assert "exception_type=ConnectTimeout" in caplog.text
+    assert "request detail" not in caplog.text
     assert token not in caplog.text
     assert TEST_PUBLISHABLE_KEY not in caplog.text
 

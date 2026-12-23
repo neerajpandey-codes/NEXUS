@@ -53,6 +53,46 @@ def test_health_allows_vite_frontend_origins(origin: str) -> None:
     assert "POST" in allowed_methods
 
 
+def test_task_patch_preflight_allows_local_frontend_and_required_headers() -> None:
+    async def send_requests() -> tuple[httpx.Response, httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            path = f"{settings.api_prefix}/tasks/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+            preflight = await client.options(
+                path,
+                headers={
+                    "Origin": "http://localhost:5173",
+                    "Access-Control-Request-Method": "PATCH",
+                    "Access-Control-Request-Headers": (
+                        "authorization,content-type,idempotency-key,x-task-updated-at"
+                    ),
+                },
+            )
+            patch = await client.patch(
+                path,
+                headers={
+                    "Origin": "http://localhost:5173",
+                    "Content-Type": "application/json",
+                    "X-Task-Updated-At": "2026-12-21T12:30:00Z",
+                    "Idempotency-Key": "11111111-1111-4111-8111-111111111111",
+                },
+                json={"title": "Updated title"},
+            )
+            return preflight, patch
+
+    response, patch = asyncio.run(send_requests())
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "PATCH" in response.headers["access-control-allow-methods"]
+    allowed_headers = response.headers["access-control-allow-headers"].lower()
+    assert {"authorization", "content-type", "idempotency-key", "x-task-updated-at"}.issubset(
+        {header.strip() for header in allowed_headers.split(",")}
+    )
+    assert patch.status_code == 401
+    assert patch.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
 def _request_readiness() -> httpx.Response:
     async def request() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)

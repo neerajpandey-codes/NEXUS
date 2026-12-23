@@ -1,6 +1,8 @@
 import { normalizeSources } from './sources.js'
 import { isPngDataUrl, validateImagePrompt, validateNegativeImagePrompt } from './imageGeneration.js'
 import { supabase } from './supabase.js'
+import { validateCodingAssistantInput } from './codingAssistant.js'
+import { decodePresentationBase64, validatePresentationInput } from './presentationGenerator.js'
 
 const fallbackApiBaseUrl = 'http://127.0.0.1:8000'
 
@@ -129,6 +131,7 @@ export function createAuthenticatedFetch(client, fetchImplementation) {
 const authenticatedFetch = createAuthenticatedFetch(supabase)
 
 const imageIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const imageProviderIds = new Set(['ovhcloud', 'google_gemini', 'cloudflare_workers_ai'])
 const MAX_IMAGE_CONTENT_BYTES = 20 * 1024 * 1024
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10]
 
@@ -181,6 +184,21 @@ function createIdempotencyKey() {
   })
 }
 
+export function createImageGenerationIdempotencyManager() {
+  let pending = null
+  return {
+    keyFor(requestIdentity) {
+      if (!pending || pending.requestIdentity !== requestIdentity) {
+        pending = { requestIdentity, key: createIdempotencyKey() }
+      }
+      return pending.key
+    },
+    complete(key) {
+      if (pending?.key === key) pending = null
+    },
+  }
+}
+
 export async function fetchBackendHealth({ signal } = {}) {
   const response = await apiFetch(`${apiBaseUrl}/api/health`, {
     headers: { Accept: 'application/json' },
@@ -227,19 +245,411 @@ export async function fetchConfiguredChatModel({ signal, request = authenticated
   }
   if (
     !result
-    || typeof result.model_id !== 'string'
-    || !result.model_id.trim()
-    || result.provider !== 'Google Gemini'
-    || result.configuration_status !== 'configured'
+    || (result.model_id !== null && typeof result.model_id !== 'string')
+    || typeof result.provider !== 'string'
+    || !result.provider.trim()
+    || !['configured', 'not_configured'].includes(result.configuration_status)
+    || result.configuration_status === 'configured' && !result.model_id?.trim()
   ) {
     throw new Error('The NEXUS backend returned invalid model configuration.')
   }
-  return { provider: result.provider, modelId: result.model_id, status: result.configuration_status }
+  return { provider: result.provider, modelId: result.model_id?.trim() || null, status: result.configuration_status }
+}
+
+export async function fetchWorkspaceProviderStatus({ signal, request = authenticatedFetch } = {}) {
+  assertApiConfigured()
+  let response
+  try {
+    response = await request(`${apiBaseUrl}/api/models/status`, {
+      headers: { Accept: 'application/json' },
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+    throw new Error('Provider configuration could not be loaded.')
+  }
+  if (!response.ok) throw new Error('Provider configuration could not be loaded.')
+  let result
+  try { result = await response.json() } catch { throw new Error('Provider configuration could not be loaded.') }
+  const validStatus = (item) => item
+    && [null, 'string'].includes(item.provider_id === null ? null : typeof item.provider_id)
+    && [null, 'string'].includes(item.model_id === null ? null : typeof item.model_id)
+    && ['configured', 'not_configured', 'unsupported_configuration'].includes(item.configuration_status)
+    && item.availability_status === 'not_verified'
+  if (!result || !validStatus(result.chat) || !validStatus(result.image)) {
+    throw new Error('The backend returned invalid provider configuration.')
+  }
+  return result
+}
+
+export async function fetchChatModelRegistry({ signal, request = authenticatedFetch } = {}) {
+  assertApiConfigured()
+  let response
+  try {
+    response = await request(`${apiBaseUrl}/api/models/registry`, { headers: { Accept: 'application/json' }, signal })
+  } catch (error) {
+    if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+    throw new Error('Configured chat models could not be loaded.')
+  }
+  if (!response.ok) throw new Error(response.status === 401
+    ? 'Sign in or continue as a guest to view chat models.'
+    : 'Configured chat models could not be loaded.')
+  let result
+  try { result = await response.json() } catch { throw new Error('The backend returned invalid chat model data.') }
+  // Keep this allowlist aligned with the backend's server-owned registry.
+  // Providers can be listed even when unconfigured (for accurate setup status).
+  const supportedProviders = new Set(['google_gemini', 'openai_compatible', 'groq', 'openrouter'])
+  const modelValid = (model) => model
+    && typeof model.selection_id === 'string'
+    && supportedProviders.has(model.provider_id)
+    && typeof model.provider_name === 'string'
+    && typeof model.model_id === 'string'
+    && typeof model.display_name === 'string'
+    && Array.isArray(model.capabilities)
+    && model.capabilities.every((capability) => ['chat', 'history', 'pdf_context', 'web_search'].includes(capability))
+    && typeof model.configured === 'boolean'
+  const providerValid = (provider) => provider
+    && supportedProviders.has(provider.provider_id)
+    && typeof provider.display_name === 'string'
+    && typeof provider.configured === 'boolean'
+    && typeof provider.configuration_message === 'string'
+  if (!result || !Array.isArray(result.models) || !result.models.every(modelValid)
+    || !Array.isArray(result.providers) || !result.providers.every(providerValid)
+    || !(result.default_model_id === null || typeof result.default_model_id === 'string')) {
+    throw new Error('The backend returned invalid chat model data.')
+  }
+  return {
+    models: result.models.map((model) => ({
+      selectionId: model.selection_id, providerId: model.provider_id,
+      providerName: model.provider_name, modelId: model.model_id,
+      displayName: model.display_name, capabilities: model.capabilities,
+      configured: model.configured,
+    })),
+    providers: result.providers.map((provider) => ({
+      providerId: provider.provider_id, displayName: provider.display_name,
+      configured: provider.configured, configurationMessage: provider.configuration_message,
+    })),
+    defaultModelId: result.default_model_id,
+  }
+}
+
+export async function fetchChatQuota({ signal, request = authenticatedFetch } = {}) {
+  assertApiConfigured()
+  let response
+  try {
+    response = await request(`${apiBaseUrl}/api/chat/quota`, {
+      headers: { Accept: 'application/json' },
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+    throw new Error('Could not load guest message availability.')
+  }
+  if (!response.ok) throw new Error('Guest message availability could not be loaded.')
+  const result = await response.json()
+  if (!result || typeof result.is_guest_limited !== 'boolean') {
+    throw new Error('The NEXUS backend returned invalid chat quota information.')
+  }
+  if (!result.is_guest_limited) return { isGuestLimited: false, limit: null, used: null, remaining: null }
+  if (![result.limit, result.used, result.remaining].every(Number.isInteger)
+    || result.limit < 1 || result.used < 0 || result.remaining < 0) {
+    throw new Error('The NEXUS backend returned invalid chat quota information.')
+  }
+  return {
+    isGuestLimited: true,
+    limit: result.limit,
+    used: result.used,
+    remaining: result.remaining,
+  }
+}
+
+function normalizeOwnerProfile(value) {
+  if (!value || typeof value !== 'object'
+    || !['name', 'role', 'project', 'education', 'updated_at'].every((key) => typeof value[key] === 'string' && value[key].trim())) {
+    throw new Error('The backend returned invalid owner profile data.')
+  }
+  return {
+    name: value.name.trim(), role: value.role.trim(), project: value.project.trim(),
+    education: value.education.trim(), updatedAt: value.updated_at,
+  }
+}
+
+export async function fetchOwnerProfile({ signal, request = authenticatedFetch } = {}) {
+  assertApiConfigured()
+  const response = await request(`${apiBaseUrl}/api/owner/profile`, {
+    headers: { Accept: 'application/json' }, signal,
+  })
+  if (response.status === 404) return null
+  if (!response.ok) {
+    throw new Error(response.status === 401
+      ? 'Sign in with the configured owner account to manage owner information.'
+      : 'Owner information could not be loaded right now.')
+  }
+  let value
+  try { value = await response.json() } catch { throw new Error('The backend returned invalid owner profile data.') }
+  return normalizeOwnerProfile(value)
+}
+
+export async function saveOwnerProfile(profile, { signal, request = authenticatedFetch } = {}) {
+  assertApiConfigured()
+  const payload = {}
+  for (const key of ['name', 'role', 'project', 'education']) {
+    if (typeof profile?.[key] !== 'string' || !profile[key].trim()) {
+      throw new Error('Complete all owner profile fields before saving.')
+    }
+    payload[key] = profile[key].trim()
+  }
+  const response = await request(`${apiBaseUrl}/api/owner/profile`, {
+    method: 'PUT',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload), signal,
+  })
+  if (!response.ok) {
+    throw new Error(response.status === 404
+      ? 'Owner profile is unavailable for this account.'
+      : 'Owner information could not be saved right now.')
+  }
+  let value
+  try { value = await response.json() } catch { throw new Error('The backend returned invalid owner profile data.') }
+  return normalizeOwnerProfile(value)
+}
+
+const resourceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function normalizeTask(value, path = 'task') {
+  const invalid = (field) => { throw new Error(`The task service returned invalid task data (${path}.${field}).`) }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('object')
+  if (!resourceIdPattern.test(value.id)) invalid('id')
+  if (typeof value.title !== 'string' || !value.title.trim() || value.title.length > 160) invalid('title')
+  if (typeof value.description !== 'string' || value.description.length > 2_000) invalid('description')
+  if (!(value.due_at === null || typeof value.due_at === 'string' && Number.isFinite(Date.parse(value.due_at)))) invalid('due_at')
+  if (typeof value.timezone !== 'string' || !value.timezone.trim()) invalid('timezone')
+  if (!['pending', 'completed'].includes(value.status)) invalid('status')
+  if (typeof value.created_at !== 'string') invalid('created_at')
+  if (typeof value.updated_at !== 'string') invalid('updated_at')
+  if (!(value.completed_at === null || typeof value.completed_at === 'string')) invalid('completed_at')
+  return {
+    id: value.id,
+    title: value.title,
+    description: value.description,
+    dueAt: value.due_at,
+    timezone: value.timezone,
+    status: value.status,
+    createdAt: value.created_at,
+    updatedAt: value.updated_at,
+    completedAt: value.completed_at,
+  }
+}
+
+function normalizeTaskProposal(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 160
+    || typeof value.description !== 'string' || value.description.length > 2_000
+    || !(value.due_at === null || typeof value.due_at === 'string' && Number.isFinite(Date.parse(value.due_at)))
+    || typeof value.timezone !== 'string' || !value.timezone.trim() || value.timezone.length > 64
+    || typeof value.confirmation_key !== 'string' || !resourceIdPattern.test(value.confirmation_key)) {
+    throw new Error('The task assistant returned an invalid task proposal.')
+  }
+  return {
+    title: value.title.trim(),
+    description: value.description,
+    dueAt: value.due_at,
+    timezone: value.timezone,
+    confirmationKey: value.confirmation_key,
+  }
+}
+
+function normalizeTaskEditProposal(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || !resourceIdPattern.test(value.task_id)
+    || !resourceIdPattern.test(value.confirmation_key)
+    || typeof value.expected_updated_at !== 'string' || !Number.isFinite(Date.parse(value.expected_updated_at))) {
+    throw new Error('The task assistant returned an invalid edit proposal.')
+  }
+  const existing = normalizeTask(value.existing, 'task_edit_proposal.existing')
+  if (existing.id !== value.task_id || typeof value.clear_due !== 'boolean'
+    || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)) {
+    throw new Error('The task assistant returned an invalid edit proposal.')
+  }
+  const updates = {}
+  if (Object.hasOwn(value.updates, 'title')) {
+    if (typeof value.updates.title !== 'string' || !value.updates.title.trim() || value.updates.title.length > 160) throw new Error('The task assistant returned an invalid edit proposal.')
+    updates.title = value.updates.title.trim()
+  }
+  if (Object.hasOwn(value.updates, 'description')) {
+    if (typeof value.updates.description !== 'string' || value.updates.description.length > 2_000) throw new Error('The task assistant returned an invalid edit proposal.')
+    updates.description = value.updates.description
+  }
+  if (Object.hasOwn(value.updates, 'due_at')) {
+    if (!(value.updates.due_at === null || typeof value.updates.due_at === 'string' && Number.isFinite(Date.parse(value.updates.due_at)))) throw new Error('The task assistant returned an invalid edit proposal.')
+    updates.dueAt = value.updates.due_at
+  }
+  if (value.clear_due) updates.dueAt = null
+  if (Object.hasOwn(value.updates, 'timezone')) {
+    if (typeof value.updates.timezone !== 'string' || !value.updates.timezone.trim() || value.updates.timezone.length > 64) throw new Error('The task assistant returned an invalid edit proposal.')
+    updates.timezone = value.updates.timezone
+  }
+  if (!Object.keys(updates).length) throw new Error('The task assistant returned an empty edit proposal.')
+  return {
+    taskId: value.task_id,
+    expectedUpdatedAt: value.expected_updated_at,
+    existing,
+    updates,
+    clearDue: value.clear_due,
+    confirmationKey: value.confirmation_key,
+  }
+}
+
+function normalizeMemory(value) {
+  if (!value || typeof value !== 'object' || !resourceIdPattern.test(value.id)
+    || typeof value.content !== 'string' || !value.content.trim() || value.content.length > 500
+    || typeof value.created_at !== 'string' || typeof value.updated_at !== 'string') {
+    throw new Error('The personal memory service returned invalid data.')
+  }
+  return { id: value.id, content: value.content, createdAt: value.created_at, updatedAt: value.updated_at }
+}
+
+async function requestUserResource(path, { method = 'GET', body, signal, request = authenticatedFetch, type = 'task', extraHeaders = {} } = {}) {
+  assertApiConfigured()
+  let response
+  try {
+    response = await request(`${apiBaseUrl}/api/${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...extraHeaders,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+    throw new Error(type === 'memory'
+      ? 'Saved personal information could not be reached. Please try again.'
+      : type === 'task-edit'
+        ? 'The task update could not be reached. Please try again.'
+        : 'Your task list could not be reached. Please try again.')
+  }
+  if (response.status === 204 && response.ok) return null
+  let result = null
+  try { result = await response.json() } catch {
+    if (response.ok) throw new Error(type === 'memory'
+      ? 'The personal memory service returned an unreadable response.'
+      : 'The task service returned an unreadable response.')
+  }
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('Sign in again to manage your personal workspace.')
+    if (response.status === 404) throw new Error(type === 'memory' ? 'Saved information not found.' : 'Task not found.')
+    if (response.status === 409 && type === 'memory') throw new Error('You have reached the saved-memory limit. Remove an item before adding another.')
+    if (response.status === 409 && type === 'task-edit') throw new Error('This task changed or the confirmation was already used. Review the latest task before trying again.')
+    if (response.status === 422) throw new Error(type === 'memory'
+      ? 'Check the saved information and try again.'
+      : 'Check the task details and try again.')
+    throw new Error(type === 'memory'
+      ? 'Saved personal information is temporarily unavailable. Please try again.'
+      : 'Your task list is temporarily unavailable. Please try again.')
+  }
+  return result
+}
+
+export async function fetchUserTasks({ signal, request = authenticatedFetch } = {}) {
+  const result = await requestUserResource('tasks', { signal, request })
+  if (!Array.isArray(result?.tasks)) throw new Error('The task service returned invalid task data.')
+  return result.tasks.map((task, index) => normalizeTask(task, `tasks[${index}]`))
+}
+
+export async function createUserTask(task, { signal, request = authenticatedFetch, idempotencyKey = null } = {}) {
+  if (!task || typeof task.title !== 'string' || !task.title.trim() || task.title.trim().length > 160
+    || typeof task.description !== 'string' || task.description.length > 2_000
+    || !(task.dueAt === null || task.dueAt === undefined || typeof task.dueAt === 'string' && Number.isFinite(Date.parse(task.dueAt)))
+    || typeof task.timezone !== 'string' || !task.timezone.trim()) {
+    throw new Error('Enter a task title and valid due-date details.')
+  }
+  if (idempotencyKey !== null && !resourceIdPattern.test(idempotencyKey)) {
+    throw new Error('The task confirmation could not be safely identified. Please cancel and review the proposal again.')
+  }
+  const value = await requestUserResource('tasks', {
+    method: 'POST', body: { title: task.title.trim(), description: task.description.trim(), due_at: task.dueAt || null, timezone: task.timezone }, signal, request,
+    ...(idempotencyKey ? { extraHeaders: { 'Idempotency-Key': idempotencyKey } } : {}),
+  })
+  return normalizeTask(value)
+}
+
+export async function updateUserTask(taskId, updates, {
+  signal, request = authenticatedFetch, expectedUpdatedAt = null, idempotencyKey = null,
+} = {}) {
+  if (!resourceIdPattern.test(taskId)) throw new Error('Invalid task identifier.')
+  const payload = {}
+  for (const [source, target] of [['title', 'title'], ['description', 'description'], ['dueAt', 'due_at'], ['timezone', 'timezone'], ['status', 'status']]) {
+    if (Object.hasOwn(updates ?? {}, source)) payload[target] = updates[source]
+  }
+  if (!Object.keys(payload).length) throw new Error('Provide a task change before saving.')
+  if (expectedUpdatedAt !== null && (typeof expectedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(expectedUpdatedAt)))) throw new Error('The task proposal version is invalid. Please review it again.')
+  if (idempotencyKey !== null && !resourceIdPattern.test(idempotencyKey)) throw new Error('The task confirmation could not be safely identified. Please review the proposal again.')
+  const extraHeaders = {
+    ...(expectedUpdatedAt ? { 'X-Task-Updated-At': expectedUpdatedAt } : {}),
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  }
+  return normalizeTask(await requestUserResource(`tasks/${taskId}`, {
+    method: 'PATCH', body: payload, signal, request, type: 'task-edit',
+    ...(Object.keys(extraHeaders).length ? { extraHeaders } : {}),
+  }))
+}
+
+export async function completeUserTask(taskId, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(taskId)) throw new Error('Invalid task identifier.')
+  return normalizeTask(await requestUserResource(`tasks/${taskId}/complete`, { method: 'POST', signal, request }))
+}
+
+export async function deleteUserTask(taskId, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(taskId)) throw new Error('Invalid task identifier.')
+  await requestUserResource(`tasks/${taskId}`, { method: 'DELETE', signal, request })
+}
+
+export async function fetchPersonalMemories({ signal, request = authenticatedFetch } = {}) {
+  const result = await requestUserResource('personal-memory', { signal, request, type: 'memory' })
+  if (!Array.isArray(result?.memories)) throw new Error('The personal memory service returned invalid data.')
+  return result.memories.map(normalizeMemory)
+}
+
+export async function createPersonalMemory(content, { signal, request = authenticatedFetch } = {}) {
+  if (typeof content !== 'string' || !content.trim() || content.trim().length > 500) {
+    throw new Error('Saved information must contain 1 to 500 characters.')
+  }
+  return normalizeMemory(await requestUserResource('personal-memory', {
+    method: 'POST', body: { content: content.trim() }, signal, request, type: 'memory',
+  }))
+}
+
+export async function updatePersonalMemory(memoryId, content, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(memoryId)) throw new Error('Invalid saved-information identifier.')
+  if (typeof content !== 'string' || !content.trim() || content.trim().length > 500) {
+    throw new Error('Saved information must contain 1 to 500 characters.')
+  }
+  return normalizeMemory(await requestUserResource(`personal-memory/${memoryId}`, {
+    method: 'PUT', body: { content: content.trim() }, signal, request, type: 'memory',
+  }))
+}
+
+export async function deletePersonalMemory(memoryId, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(memoryId)) throw new Error('Invalid saved-information identifier.')
+  await requestUserResource(`personal-memory/${memoryId}`, { method: 'DELETE', signal, request, type: 'memory' })
+}
+
+export class GuestChatQuotaError extends Error {
+  constructor(code, message, retryAfter = null, limit = null) {
+    super(message)
+    this.name = 'GuestChatQuotaError'
+    this.code = code
+    this.retryAfter = retryAfter
+    this.limit = limit
+  }
 }
 
 export async function sendChatMessage(
   message,
-  { history = [], documentContext = [], webSearch = false, signal, timeoutMs = 70_000 } = {},
+  { history = [], documentContext = [], webSearch = false, modelId = null, timezone = null, signal, timeoutMs = 70_000 } = {},
 ) {
   assertApiConfigured()
   const controller = new AbortController()
@@ -261,7 +671,14 @@ export async function sendChatMessage(
           Accept: 'application/json',
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ message, history, document_context: documentContext, web_search: webSearch }),
+        body: JSON.stringify({
+          message,
+          history,
+          document_context: documentContext,
+          web_search: webSearch,
+          ...(typeof modelId === 'string' && modelId.trim() ? { model_id: modelId.trim() } : {}),
+          ...(typeof timezone === 'string' && timezone.trim() ? { timezone: timezone.trim() } : {}),
+        }),
         signal: controller.signal,
       })
     } catch (error) {
@@ -282,6 +699,20 @@ export async function sendChatMessage(
       const detail = result.detail
       if (typeof detail === 'string' && detail.trim()) throw new Error(detail)
       if (detail && typeof detail === 'object') {
+        if (detail.code === 'guest_chat_quota_exhausted' || detail.code === 'guest_chat_quota_busy') {
+          const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '', 10) || null
+          const baseMessage = typeof detail.message === 'string'
+            ? detail.message
+            : 'Guest chat is temporarily unavailable.'
+          throw new GuestChatQuotaError(
+            detail.code,
+            detail.code === 'guest_chat_quota_busy' && retryAfter
+              ? `${baseMessage} Try again in about ${retryAfter} seconds.`
+              : baseMessage,
+            retryAfter,
+            Number.isInteger(detail.limit) && detail.limit > 0 ? detail.limit : null,
+          )
+        }
         const message = typeof detail.message === 'string' ? detail.message : ''
         const category = typeof detail.category === 'string' ? detail.category.replaceAll('_', ' ') : ''
         const providerStatus = Number.isInteger(detail.provider_status) ? ` (HTTP ${detail.provider_status})` : ''
@@ -300,7 +731,142 @@ export async function sendChatMessage(
     if (typeof result.response !== 'string' || !result.response.trim()) {
       throw new Error('NEXUS returned an empty response. Please try again.')
     }
-    return { response: result.response.trim(), sources: normalizeSources(result.sources) }
+    const taskProposal = result.task_proposal == null ? null : normalizeTaskProposal(result.task_proposal)
+    const taskEditProposal = result.task_edit_proposal == null ? null : normalizeTaskEditProposal(result.task_edit_proposal)
+    return {
+      response: result.response.trim(),
+      sources: normalizeSources(result.sources),
+      ...(taskProposal ? { taskProposal } : {}),
+      ...(taskEditProposal ? { taskEditProposal } : {}),
+      ...(result.task_edit_pending === true ? { taskEditPending: true } : {}),
+      ...(Number.isInteger(result.guest_messages_remaining) && result.guest_messages_remaining >= 0
+        ? { guestMessagesRemaining: result.guest_messages_remaining }
+        : {}),
+    }
+  } finally {
+    clearTimeout(timeoutId)
+    signal?.removeEventListener('abort', abortFromCaller)
+  }
+}
+
+export async function sendCodingAssistantRequest(
+  input,
+  { modelId = null, signal, timeoutMs = 70_000, request = authenticatedFetch } = {},
+) {
+  assertApiConfigured()
+  const validated = validateCodingAssistantInput(input)
+  if (!validated.valid) throw new Error(validated.error)
+  const controller = new AbortController()
+  let timedOut = false
+  const abortFromCaller = () => controller.abort(signal?.reason)
+  if (signal?.aborted) abortFromCaller()
+  else signal?.addEventListener('abort', abortFromCaller, { once: true })
+  const timeoutId = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+  try {
+    let response
+    try {
+      response = await request(`${apiBaseUrl}/api/coding/assist`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...validated.value, ...(modelId?.trim() ? { model_id: modelId.trim() } : {}) }),
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (timedOut) throw new Error('The Coding Assistant took too long to respond. Please try again.')
+      if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+      throw new Error('Could not reach the NEXUS Coding Assistant. Please try again.')
+    }
+    let result
+    try { result = await response.json() } catch { throw new Error('The Coding Assistant returned an unreadable response.') }
+    if (!response.ok) {
+      const detail = result?.detail
+      if (detail && typeof detail === 'object'
+        && ['guest_chat_quota_exhausted', 'guest_chat_quota_busy'].includes(detail.code)) {
+        const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '', 10) || null
+        throw new GuestChatQuotaError(detail.code, typeof detail.message === 'string' ? detail.message : 'Guest AI response availability is limited.', retryAfter, detail.limit ?? null)
+      }
+      if (detail && typeof detail === 'object' && typeof detail.message === 'string') throw new Error(detail.message)
+      if (typeof detail === 'string' && detail) throw new Error(detail)
+      if (response.status === 422) throw new Error('Check the selected coding mode and its required fields.')
+      throw new Error('The Coding Assistant could not complete this request. Please try again.')
+    }
+    if (!result || typeof result.response !== 'string' || !result.response.trim() || result.response.length > 30_000) {
+      throw new Error('The Coding Assistant returned an invalid response.')
+    }
+    return {
+      response: result.response.trim(),
+      ...(Number.isInteger(result.guest_messages_remaining) && result.guest_messages_remaining >= 0
+        ? { guestMessagesRemaining: result.guest_messages_remaining } : {}),
+    }
+  } finally {
+    clearTimeout(timeoutId)
+    signal?.removeEventListener('abort', abortFromCaller)
+  }
+}
+
+export async function generatePresentation(
+  input,
+  { modelId = null, signal, timeoutMs = 90_000, request = authenticatedFetch } = {},
+) {
+  assertApiConfigured()
+  const validated = validatePresentationInput(input)
+  if (!validated.valid) throw new Error(validated.error)
+  const controller = new AbortController()
+  let timedOut = false
+  const abortFromCaller = () => controller.abort(signal?.reason)
+  if (signal?.aborted) abortFromCaller()
+  else signal?.addEventListener('abort', abortFromCaller, { once: true })
+  const timeoutId = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+  try {
+    let response
+    try {
+      const value = validated.value
+      response = await request(`${apiBaseUrl}/api/presentations/generate`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(value.topic ? { topic: value.topic } : { source_text: value.sourceText }),
+          slide_count: value.slideCount,
+          ...(typeof modelId === 'string' && modelId.trim() ? { model_id: modelId.trim() } : {}),
+        }),
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (timedOut) throw new Error('Presentation generation took too long. Please try again.')
+      if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+      throw new Error('Could not reach the NEXUS Presentation Generator. Please try again.')
+    }
+    let result
+    try { result = await response.json() } catch { throw new Error('The Presentation Generator returned an unreadable response.') }
+    if (!response.ok) {
+      const detail = result?.detail
+      if (detail && typeof detail === 'object' && ['guest_chat_quota_exhausted', 'guest_chat_quota_busy'].includes(detail.code)) {
+        const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '', 10) || null
+        throw new GuestChatQuotaError(detail.code, typeof detail.message === 'string' ? detail.message : 'Guest AI response availability is limited.', retryAfter, detail.limit ?? null)
+      }
+      if (detail && typeof detail === 'object' && typeof detail.message === 'string') throw new Error(detail.message)
+      if (typeof detail === 'string' && detail) throw new Error(detail)
+      if (response.status === 422) throw new Error('Check the topic or PDF text and choose between 3 and 20 slides.')
+      throw new Error('NEXUS could not generate the presentation. Please try again.')
+    }
+    const slides = result?.slides
+    if (!result || typeof result.title !== 'string' || !result.title.trim() || result.title.length > 140
+      || !Array.isArray(slides) || slides.length !== validated.value.slideCount
+      || (typeof result.subtitle !== 'string' || result.subtitle.length > 140)
+      || slides.some((slide) => !slide || typeof slide.title !== 'string' || !slide.title.trim() || slide.title.length > 100
+        || !Array.isArray(slide.bullets) || slide.bullets.length < 1 || slide.bullets.length > 5
+        || slide.bullets.some((bullet) => typeof bullet !== 'string' || !bullet.trim() || bullet.length > 140)
+        || typeof slide.speaker_notes !== 'string' || slide.speaker_notes.length > 1_200)) {
+      throw new Error('NEXUS returned an invalid slide outline.')
+    }
+    return {
+      title: result.title.trim(),
+      subtitle: typeof result.subtitle === 'string' ? result.subtitle : '',
+      slides,
+      pptx: decodePresentationBase64(result.pptx_base64),
+      ...(Number.isInteger(result.guest_messages_remaining) && result.guest_messages_remaining >= 0
+        ? { guestMessagesRemaining: result.guest_messages_remaining } : {}),
+    }
   } finally {
     clearTimeout(timeoutId)
     signal?.removeEventListener('abort', abortFromCaller)
@@ -309,13 +875,14 @@ export async function sendChatMessage(
 
 export async function generateImage(
   prompt,
-  { signal, timeoutMs = 130_000, variation = null, negativePrompt = '' } = {},
+  { signal, timeoutMs = 130_000, variation = null, negativePrompt = '', providerId = null, idempotencyKey = null } = {},
 ) {
   assertApiConfigured()
   const validation = validateImagePrompt(prompt)
   if (!validation.valid) throw new Error(validation.error)
   const negativeValidation = validateNegativeImagePrompt(negativePrompt)
   if (!negativeValidation.valid) throw new Error(negativeValidation.error)
+  if (providerId !== null && !imageProviderIds.has(providerId)) throw new Error('The selected image provider is unavailable.')
   if (variation && (
     !imageIdPattern.test(variation.sourceImageId)
     || !imageIdPattern.test(variation.variationId)
@@ -344,10 +911,12 @@ export async function generateImage(
           variation_id: variation.variationId,
           title: variation.title.trim(),
           prompt: validation.value,
+          ...(providerId ? { provider_id: providerId } : {}),
           ...(negativeValidation.value ? { negative_prompt: negativeValidation.value } : {}),
         }
         : {
           prompt: validation.value,
+          ...(providerId ? { provider_id: providerId } : {}),
           ...(negativeValidation.value ? { negative_prompt: negativeValidation.value } : {}),
         }
       response = await authenticatedFetch(endpoint, {
@@ -355,7 +924,7 @@ export async function generateImage(
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
-          'Idempotency-Key': createIdempotencyKey(),
+          'Idempotency-Key': idempotencyKey || createIdempotencyKey(),
         },
         body: JSON.stringify(body),
         signal: controller.signal,
@@ -403,10 +972,53 @@ export async function generateImage(
       mime_type: 'image/png',
       width: Number.isInteger(result.width) ? result.width : 1024,
       height: Number.isInteger(result.height) ? result.height : 1024,
+      ...(result.fallback_used === true ? { fallback_used: true } : {}),
     }
   } finally {
     clearTimeout(timeoutId)
     signal?.removeEventListener('abort', abortFromCaller)
+  }
+}
+
+export async function getImageProviderRegistry({ signal } = {}) {
+  assertApiConfigured()
+  const response = await authenticatedFetch(`${apiBaseUrl}/api/images/providers`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  let result
+  try {
+    result = await response.json()
+  } catch {
+    throw new Error('The NEXUS backend returned unreadable image provider data.')
+  }
+  if (!response.ok) {
+    const detail = typeof result?.detail === 'string' ? result.detail : ''
+    throw new Error(detail || 'Image provider options are temporarily unavailable.')
+  }
+  const validOption = (provider) => provider
+    && imageProviderIds.has(provider.provider_id)
+    && typeof provider.model_id === 'string'
+    && provider.model_id.length > 0
+    && typeof provider.display_name === 'string'
+    && typeof provider.configured === 'boolean'
+    && typeof provider.supports_negative_prompt === 'boolean'
+    && typeof provider.configuration_message === 'string'
+  if (!Array.isArray(result?.providers) || result.providers.length !== 3
+    || !result.providers.every(validOption)
+    || !imageProviderIds.has(result.default_provider_id)) {
+    throw new Error('The NEXUS backend returned invalid image provider data.')
+  }
+  return {
+    defaultProviderId: result.default_provider_id,
+    providers: result.providers.map((provider) => ({
+      providerId: provider.provider_id,
+      modelId: provider.model_id,
+      displayName: provider.display_name,
+      configured: provider.configured,
+      supportsNegativePrompt: provider.supports_negative_prompt,
+      configurationMessage: provider.configuration_message,
+    })),
   }
 }
 
@@ -468,10 +1080,12 @@ export async function generateImageVariations(sourceImageId, { signal, timeoutMs
   }
 }
 
-export async function enhanceImagePrompt(prompt, { signal, timeoutMs = 70_000 } = {}) {
+export async function enhanceImagePrompt(prompt, { signal, timeoutMs = 70_000, negativePrompt = '' } = {}) {
   assertApiConfigured()
   const validation = validateImagePrompt(prompt)
   if (!validation.valid) throw new Error(validation.error)
+  const negativeValidation = validateNegativeImagePrompt(negativePrompt)
+  if (!negativeValidation.valid) throw new Error(negativeValidation.error)
 
   const controller = new AbortController()
   let timedOut = false
@@ -489,7 +1103,10 @@ export async function enhanceImagePrompt(prompt, { signal, timeoutMs = 70_000 } 
       response = await authenticatedFetch(`${apiBaseUrl}/api/images/enhance-prompt`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: validation.value }),
+        body: JSON.stringify({
+          prompt: validation.value,
+          ...(negativeValidation.value ? { negative_prompt: negativeValidation.value } : {}),
+        }),
         signal: controller.signal,
       })
     } catch (error) {
@@ -661,7 +1278,37 @@ export function uploadPdf(file, { signal, onProgress, timeoutMs = 120_000 } = {}
         reject(new Error('The NEXUS backend returned incomplete PDF information.'))
         return
       }
-      resolve(result)
+      const validMethods = new Set(['selectable_text', 'ocr', 'mixed', 'none'])
+      const validPage = (page) => page && Number.isInteger(page.page_number)
+        && page.page_number >= 1 && page.page_number <= result.page_count
+        && Number.isInteger(page.character_count) && page.character_count >= 0
+        && validMethods.has(page.extraction_method)
+      const validChunk = (chunk) => chunk && typeof chunk.chunk_id === 'string'
+        && chunk.document_id === result.document_id
+        && Number.isInteger(chunk.page_number) && chunk.page_number >= 1 && chunk.page_number <= result.page_count
+        && ['selectable_text', 'ocr', 'mixed'].includes(chunk.extraction_method)
+        && typeof chunk.text === 'string' && chunk.text.trim().length > 0 && chunk.text.length <= 6000
+      if (
+        (result.pages !== undefined && (!Array.isArray(result.pages) || !result.pages.every(validPage)))
+        || (result.chunks !== undefined && (!Array.isArray(result.chunks) || !result.chunks.every(validChunk)))
+        || (result.processing_status !== undefined && result.processing_status !== 'ready')
+      ) {
+        reject(new Error('The NEXUS backend returned invalid PDF page or chunk information.'))
+        return
+      }
+      const pages = Array.isArray(result.pages) ? result.pages.map((page) => ({
+        pageNumber: page.page_number,
+        characterCount: page.character_count,
+        extractionMethod: page.extraction_method,
+      })) : []
+      const chunks = Array.isArray(result.chunks) ? result.chunks.map((chunk) => ({
+        chunkId: chunk.chunk_id,
+        documentId: chunk.document_id,
+        pageNumber: chunk.page_number,
+        extractionMethod: chunk.extraction_method,
+        text: chunk.text,
+      })) : []
+      resolve({ ...result, pages, chunks, processingStatus: result.processing_status ?? 'ready' })
     }
     request.onerror = () => {
       fail(new Error('Could not reach the NEXUS backend to upload this PDF.'))

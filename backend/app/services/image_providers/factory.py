@@ -2,6 +2,7 @@
 
 from app.core.config import settings
 from app.services.image_providers.base import ImageProvider
+from app.services.image_providers.cloudflare_flux import CloudflareFlux2DevProvider
 from app.services.image_providers.gemini import GeminiImageProvider
 from app.services.image_providers.ovhcloud import OVHcloudSDXLProvider
 
@@ -21,6 +22,48 @@ def create_image_provider(provider_name: str | None = None) -> ImageProvider:
             api_key=settings.gemini_api_key,
             model_id=settings.gemini_image_model,
         )
+    if normalized_name == "cloudflare_workers_ai":
+        return CloudflareFlux2DevProvider(
+            account_id=settings.cloudflare_account_id,
+            api_token=settings.cloudflare_api_token,
+        )
     raise ImageProviderConfigurationError(
-        "Unsupported IMAGE_PROVIDER configuration. Supported providers: ovhcloud, google_gemini."
+        "Unsupported IMAGE_PROVIDER. Supported providers: ovhcloud, google_gemini, cloudflare_workers_ai."
     )
+
+
+def image_provider_options() -> tuple[list[dict[str, object]], str]:
+    """Return safe server-configured choices for the authenticated Image Studio UI."""
+    providers = [
+        {
+            "provider_id": "ovhcloud",
+            "model_id": "stable-diffusion-xl-base-v10",
+            "display_name": "OVHcloud · SDXL Base 1.0",
+            "configured": True,
+            "supports_negative_prompt": True,
+            "configuration_message": "Configured on the server.",
+        },
+        {
+            "provider_id": "google_gemini",
+            "model_id": settings.gemini_image_model,
+            "display_name": "Google Gemini Image",
+            "configured": bool((settings.gemini_api_key or "").strip() and settings.gemini_image_model.strip()),
+            "supports_negative_prompt": False,
+            "configuration_message": "Configured on the server." if (settings.gemini_api_key or "").strip() else "Gemini image credentials are not configured on the server.",
+        },
+        {
+            "provider_id": "cloudflare_workers_ai",
+            "model_id": CloudflareFlux2DevProvider.model_id,
+            "display_name": "Cloudflare Workers AI · FLUX.2-dev",
+            "configured": bool(
+                CloudflareFlux2DevProvider.is_valid_account_id(settings.cloudflare_account_id)
+                and (settings.cloudflare_api_token or "").strip()
+            ),
+            "supports_negative_prompt": False,
+            "configuration_message": "Configured on the server." if (
+                CloudflareFlux2DevProvider.is_valid_account_id(settings.cloudflare_account_id)
+                and (settings.cloudflare_api_token or "").strip()
+            ) else "Cloudflare Workers AI credentials are not configured on the server.",
+        },
+    ]
+    return providers, settings.image_provider

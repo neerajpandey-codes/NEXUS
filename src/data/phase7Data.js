@@ -12,5 +12,5 @@ export const aiModels = [
 export const settingsDefaults = {
   appearance: 'midnight',
   notifications: { product: true, activity: true, tips: false },
-  general: { compact: false, enterToSend: true, language: 'English (US)' },
+  general: { compact: false, enterToSend: true, language: 'English (US)', chatModelId: null },
 }

@@ -11,10 +11,11 @@ class PdfRequestBodyLimitMiddleware:
     requests without a valid length are enforced while receiving body chunks.
     """
 
-    def __init__(self, app, *, path: str, max_body_bytes: int) -> None:
+    def __init__(self, app, *, path: str, max_body_bytes: int, error_message: str = "PDF upload request body is too large.") -> None:
         self.app = app
         self.path = path
         self.max_body_bytes = max_body_bytes
+        self.error_message = error_message
 
     async def __call__(self, scope, receive, send) -> None:
         if (
@@ -27,7 +28,7 @@ class PdfRequestBodyLimitMiddleware:
 
         declared_length = self._content_length(scope)
         if declared_length is not None and declared_length > self.max_body_bytes:
-            await self._reject(scope, receive, send)
+            await self._reject(scope, receive, send, self.error_message)
             return
 
         body = bytearray()
@@ -40,7 +41,7 @@ class PdfRequestBodyLimitMiddleware:
 
             chunk = message.get("body", b"")
             if len(body) + len(chunk) > self.max_body_bytes:
-                await self._reject(scope, receive, send)
+                await self._reject(scope, receive, send, self.error_message)
                 return
             body.extend(chunk)
             if not message.get("more_body", False):
@@ -77,9 +78,9 @@ class PdfRequestBodyLimitMiddleware:
             return None
 
     @staticmethod
-    async def _reject(scope, receive, send) -> None:
+    async def _reject(scope, receive, send, error_message: str) -> None:
         response = JSONResponse(
             status_code=413,
-            content={"detail": "PDF upload request body is too large."},
+            content={"detail": error_message},
         )
         await response(scope, receive, send)

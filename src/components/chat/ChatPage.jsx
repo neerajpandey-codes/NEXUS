@@ -7,10 +7,12 @@ import ChatMessage from './ChatMessage.jsx'
 import ChatTypingIndicator from './TypingIndicator.jsx'
 import ChatComposer from './ChatComposer.jsx'
 import ChatEmptyState from './ChatEmptyState.jsx'
+import GuestChatQuotaGate from './GuestChatQuotaGate.jsx'
 import useSettingsPreferences from '../../hooks/useSettingsPreferences.js'
 import { useAuth } from '../../context/AuthContext.js'
 import { dispatchDashboardPrompt } from '../../lib/dashboardWorkspace.js'
-import { sendChatMessage, uploadPdf } from '../../lib/api.js'
+import { resolveSelectedChatModel } from '../../lib/chatModelSelection.js'
+import { createUserTask, fetchChatModelRegistry, fetchChatQuota, GuestChatQuotaError, sendChatMessage, updateUserTask, uploadPdf } from '../../lib/api.js'
 import { useModalFocus } from '../../hooks/useModalFocus.js'
 import {
   deleteConversationDocuments,
@@ -30,27 +32,34 @@ import {
   removeDocumentFromConversation,
   saveChatState,
 } from '../../lib/chatStorage.js'
+import { browserTimeZone, notifyUserTasksUpdated } from '../../lib/personalWorkspace.js'
+import {
+  cancelTaskProposal as cancelTaskProposalAction,
+  confirmTaskEditProposal as confirmTaskEditProposalAction,
+  confirmTaskProposal as confirmTaskProposalAction,
+} from '../../lib/taskProposalFlow.js'
 
 function ChatSessionGate({ children, loading = false }) {
   return (
-    <section role="status" className="flex min-h-[360px] w-full items-center justify-center rounded-2xl border border-white/[0.07] bg-[#0a0c18]/75 px-6 text-center text-sm text-slate-400 shadow-glass backdrop-blur-xl">
+    <section role="status" className="flex min-h-[360px] w-full items-center justify-center rounded-2xl border border-nexus-subtle bg-nexus-panel/75 px-6 text-center text-sm text-slate-400 shadow-glass backdrop-blur-xl">
       {loading ? 'Restoring your NEXUS session…' : children}
     </section>
   )
 }
 
-export default function ChatPage({ launchRequest = null, onLaunchConsumed }) {
-  const { isLoading, isAuthenticated, userId } = useAuth()
+export default function ChatPage({ launchRequest = null, onLaunchConsumed, onNavigate }) {
+  const { isLoading, isAuthenticated, userId, isAnonymous } = useAuth()
   if (isLoading) return <ChatSessionGate loading />
   if (!isAuthenticated || !userId) {
     return <ChatSessionGate>Sign in or continue as a guest to access your private chat history and PDFs.</ChatSessionGate>
   }
-  return <AuthenticatedChatPage key={userId} userId={userId} launchRequest={launchRequest} onLaunchConsumed={onLaunchConsumed} />
+  return <AuthenticatedChatPage key={userId} userId={userId} isAnonymous={isAnonymous} launchRequest={launchRequest} onLaunchConsumed={onLaunchConsumed} onNavigate={onNavigate} />
 }
 
-function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
-  const [preferences] = useSettingsPreferences()
+function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchConsumed, onNavigate }) {
+  const [preferences, setPreferences] = useSettingsPreferences()
   const [launchNotice, setLaunchNotice] = useState('')
+  const [modelSnapshot, setModelSnapshot] = useState(null)
   const matchingLaunchRequest = launchRequest?.ownerUserId === userId ? launchRequest : null
   const initialChatStateRef = useRef(null)
   if (initialChatStateRef.current === null) {
@@ -74,7 +83,12 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
   const historyDialogRef = useModalFocus({ active: historyOpen, onEscape: () => setHistoryOpen(false) })
   const [uploadProgress, setUploadProgress] = useState(null)
   const [uploadError, setUploadError] = useState('')
+  const [guestQuota, setGuestQuota] = useState(null)
+  const [quotaLoadError, setQuotaLoadError] = useState(false)
+  const [quotaBusy, setQuotaBusy] = useState(false)
+  const [quotaExhausted, setQuotaExhausted] = useState(false)
   const requestControllerRef = useRef(null)
+  const taskConfirmationControllersRef = useRef(new Map())
   const pendingUploadsRef = useRef(new Map())
   const handledLaunchRef = useRef(null)
   const messageEndRef = useRef(null)
@@ -85,10 +99,55 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
   const messages = activeConversation?.messages ?? []
   const webSearchEnabled = activeConversation?.webSearchEnabled === true
   const isTyping = typingId === activeId
+  const modelsLoading = modelSnapshot?.userId !== userId || modelSnapshot?.loading === true
+  const modelRegistry = modelSnapshot?.userId === userId ? modelSnapshot.registry : null
+  const configuredModels = modelRegistry?.models.filter((model) => model.configured) ?? []
+  const preferredModelId = preferences.general.chatModelId
+  const activeModelResolution = resolveSelectedChatModel(modelRegistry, preferredModelId)
+  const preferredModelAvailable = !activeModelResolution.unavailable
+  const activeModelId = activeModelResolution.selectionId
+  const activeModel = activeModelResolution.model
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setModelSnapshot({ userId, loading: true, registry: null, error: '' })
+    fetchChatModelRegistry({ signal: controller.signal }).then((registry) => {
+      if (!controller.signal.aborted) setModelSnapshot({ userId, loading: false, registry, error: '' })
+    }).catch((error) => {
+      if (!controller.signal.aborted) setModelSnapshot({ userId, loading: false, registry: null, error: error.message })
+    })
+    return () => controller.abort()
+  }, [userId])
+
+  useEffect(() => {
+    let current = true
+    if (!isAnonymous) {
+      setGuestQuota(null)
+      setQuotaLoadError(false)
+      setQuotaBusy(false)
+      setQuotaExhausted(false)
+      return () => { current = false }
+    }
+    const controller = new AbortController()
+    fetchChatQuota({ signal: controller.signal }).then((quota) => {
+      if (!current) return
+      setGuestQuota(quota.isGuestLimited ? quota : null)
+      setQuotaExhausted(quota.isGuestLimited && quota.remaining === 0 && quota.used >= quota.limit)
+      setQuotaLoadError(false)
+    }).catch(() => {
+      if (current && !controller.signal.aborted) setQuotaLoadError(true)
+    })
+    return () => {
+      current = false
+      controller.abort()
+    }
+  }, [userId, isAnonymous])
 
   useEffect(() => () => {
     requestControllerRef.current?.abort()
     requestControllerRef.current = null
+    taskConfirmationControllersRef.current.forEach((controller) => controller.abort())
+    taskConfirmationControllersRef.current.clear()
     pendingUploadsRef.current.forEach(({ controller }) => controller.abort())
   }, [])
   useEffect(() => {
@@ -115,7 +174,7 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
           documents: (conversation.documents ?? []).map((metadata) => {
             const stored = byId.get(metadata.documentId)
             return stored
-              ? { ...metadata, extractedText: stored.extractedText, unavailable: false }
+              ? { ...metadata, extractedText: stored.extractedText, pages: stored.pages ?? [], chunks: stored.chunks ?? [], processingStatus: stored.processingStatus ?? 'ready', unavailable: false }
               : { ...metadata, unavailable: true }
           }),
         }
@@ -236,6 +295,10 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
           pageCount: result.page_count,
           characterCount: result.character_count,
           extractedText: result.extracted_text,
+          pages: result.pages ?? [],
+          chunks: result.chunks ?? [],
+          processingStatus: result.processingStatus ?? 'ready',
+          ocrPageCount: (result.pages ?? []).filter((page) => ['ocr', 'mixed'].includes(page.extractionMethod)).length,
           unavailable: false,
         }
         await saveExtractedDocument(userId, conversationId, document)
@@ -282,6 +345,12 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
 
   const sendMessage = async (content) => {
     if (!activeConversation || typingId !== null || requestControllerRef.current) return
+    if (modelsLoading || !activeModelId) {
+      setLaunchNotice(modelSnapshot?.error || (preferredModelId && !preferredModelAvailable
+        ? 'Your selected chat model is no longer configured. Choose an available model before sending.'
+        : 'No configured chat model is available. Check the Models page or server configuration.'))
+      return
+    }
     const conversationId = activeId
     const history = getConversationContext(activeConversation.messages)
     persistenceEnabledRef.current = true
@@ -306,12 +375,16 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
         userId,
         conversationId,
         activeConversation.documents ?? [],
+        undefined,
+        { query: content },
       )
       if (requestControllerRef.current !== controller || controller.signal.aborted) return
       const reply = await sendChatMessage(content, {
         history,
         documentContext,
         webSearch: webSearchEnabled,
+        modelId: activeModelId,
+        timezone: browserTimeZone(),
         signal: controller.signal,
       })
       if (requestControllerRef.current !== controller || controller.signal.aborted) return
@@ -320,12 +393,45 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
         role: 'assistant',
         content: reply.response,
         sources: reply.sources,
+        ...(reply.taskProposal ? { taskProposal: {
+          ...reply.taskProposal,
+          status: 'pending',
+        } } : {}),
+        ...(reply.taskEditProposal ? { taskEditProposal: {
+          ...reply.taskEditProposal,
+          status: 'pending',
+        } } : {}),
+        ...(reply.taskEditPending ? { taskEditPending: true } : {}),
         webSearch: webSearchEnabled,
         time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
       }
       setConversations((current) => appendConversationMessage(current, conversationId, assistantMessage))
+      if (isAnonymous && Number.isInteger(reply.guestMessagesRemaining)) {
+        setGuestQuota((current) => current ? { ...current, used: current.limit - reply.guestMessagesRemaining, remaining: reply.guestMessagesRemaining } : current)
+        setQuotaBusy(false)
+      }
     } catch (error) {
       if (requestControllerRef.current !== controller || controller.signal.aborted) return
+      if (error instanceof GuestChatQuotaError) {
+        if (error.code === 'guest_chat_quota_exhausted') {
+          setQuotaExhausted(true)
+          setGuestQuota((current) => {
+            const limit = error.limit ?? current?.limit ?? 10
+            return { isGuestLimited: true, limit, used: limit, remaining: 0 }
+          })
+        } else {
+          setQuotaBusy(true)
+          const assistantMessage = {
+            id: `message-${Date.now()}-assistant-quota-busy`,
+            role: 'assistant',
+            content: error.message,
+            time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+            isError: true,
+          }
+          setConversations((current) => appendConversationMessage(current, conversationId, assistantMessage))
+        }
+        return
+      }
       const assistantMessage = {
         id: `message-${Date.now()}-assistant-error`,
         role: 'assistant',
@@ -342,8 +448,79 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
     }
   }
 
+  const updateTaskProposal = (conversationId, messageId, taskProposal) => {
+    setConversations((current) => current.map((conversation) => conversation.id === conversationId
+      ? { ...conversation, messages: conversation.messages.map((message) => message.id === messageId
+        ? { ...message, taskProposal }
+        : message) }
+      : conversation))
+  }
+
+  const confirmTaskProposal = async (messageId) => {
+    const conversationId = activeId
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    const proposal = message?.taskProposal
+    if (!proposal) return
+    return confirmTaskProposalAction({
+      messageId,
+      ownerUserId: userId,
+      proposal,
+      controllers: taskConfirmationControllersRef.current,
+      updateProposal: (nextProposal) => updateTaskProposal(conversationId, messageId, nextProposal),
+      createTask: createUserTask,
+      notifyTasksUpdated: notifyUserTasksUpdated,
+    })
+  }
+
+  const cancelTaskProposal = (messageId) => {
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    if (!message?.taskProposal) return
+    cancelTaskProposalAction(
+      message.taskProposal,
+      (nextProposal) => updateTaskProposal(activeId, messageId, nextProposal),
+    )
+  }
+
+  const updateTaskEditProposal = (conversationId, messageId, taskEditProposal) => {
+    setConversations((current) => current.map((conversation) => conversation.id === conversationId
+      ? { ...conversation, messages: conversation.messages.map((message) => message.id === messageId
+        ? { ...message, taskEditProposal }
+        : message) }
+      : conversation))
+  }
+
+  const confirmTaskEditProposal = async (messageId) => {
+    const conversationId = activeId
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    const proposal = message?.taskEditProposal
+    if (!proposal) return
+    return confirmTaskEditProposalAction({
+      messageId,
+      ownerUserId: userId,
+      proposal,
+      controllers: taskConfirmationControllersRef.current,
+      updateProposal: (nextProposal) => updateTaskEditProposal(conversationId, messageId, nextProposal),
+      updateTask: updateUserTask,
+      notifyTasksUpdated: notifyUserTasksUpdated,
+    })
+  }
+
+  const cancelTaskEditProposal = (messageId) => {
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    if (!message?.taskEditProposal) return
+    cancelTaskProposalAction(
+      message.taskEditProposal,
+      (nextProposal) => updateTaskEditProposal(activeId, messageId, nextProposal),
+    )
+  }
+
+  const summarizeDocuments = () => {
+    if (!activeConversation?.documents?.length || typingId !== null) return
+    void sendMessage('Summarize the attached PDF documents. Give a concise overview and cite the source filename and page number for key points. If the retrieved passages do not support a point, say so instead of guessing.')
+  }
+
   useEffect(() => {
-    if (!launchRequest?.id || handledLaunchRef.current === launchRequest.id) return
+    if (!launchRequest?.id || handledLaunchRef.current === launchRequest.id || modelsLoading) return
     handledLaunchRef.current = launchRequest.id
     if (launchRequest.ownerUserId !== userId) {
       setLaunchNotice('The active account changed, so the Dashboard prompt was not sent. Please submit it again.')
@@ -358,7 +535,7 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
     if (!activeConversation) return
     if (launchRequest.prompt) dispatchDashboardPrompt(launchRequest, sendMessage)
     onLaunchConsumed?.(launchRequest.id)
-  }, [launchRequest?.id, activeConversation?.id])
+  }, [launchRequest?.id, activeConversation?.id, modelsLoading])
 
   return (
     <section className="relative flex h-[calc(100dvh-205px)] min-h-[360px] w-full min-w-0 gap-3 overflow-hidden sm:gap-4 md:h-[calc(100dvh-145px)] md:min-h-[420px]">
@@ -366,15 +543,30 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
         <ChatHistoryPanel conversations={conversations} activeId={activeId} onSelect={selectConversation} onNewChat={startNewChat} onRename={renameChat} onDelete={deleteChat} />
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0a0c18]/75 shadow-glass backdrop-blur-xl">
-        <header className="flex h-[58px] shrink-0 items-center justify-between border-b border-white/[0.06] px-3 sm:px-5">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-nexus-subtle bg-nexus-panel/75 shadow-glass backdrop-blur-xl">
+        <header className="flex h-[58px] shrink-0 items-center justify-between border-b border-nexus-subtle px-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <button type="button" onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen} aria-label={historyOpen ? 'Close chat history' : 'Open chat history'} className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-white/[0.07] text-slate-500 transition hover:bg-white/[0.05] hover:text-white lg:hidden"><History size={16} /></button>
+            <button type="button" onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen} aria-label={historyOpen ? 'Close chat history' : 'Open chat history'} className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-nexus-subtle text-slate-500 transition hover:bg-white/[0.05] hover:text-white lg:hidden"><History size={16} /></button>
             <div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-nexus-cyan/15 bg-nexus-cyan/[0.07] text-nexus-cyan"><Sparkles size={13} /></div>
-            <div className="min-w-0"><h1 className="truncate text-[11px] font-medium text-slate-200 sm:text-xs">{activeConversation?.title ?? 'New conversation'}</h1><p className="mt-0.5 text-[9px] text-slate-600">NEXUS assistant · Gemini</p></div>
+            <div className="min-w-0"><h1 className="truncate text-[11px] font-medium text-slate-200 sm:text-xs">{activeConversation?.title ?? 'New conversation'}</h1><p className="mt-0.5 truncate text-[9px] text-slate-600">NEXUS assistant · {activeModel ? `${activeModel.displayName} (${activeModel.providerName})` : 'model unavailable'}</p></div>
           </div>
           <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/10 bg-emerald-400/[0.04] px-2 py-1 text-[9px] text-emerald-300/80 sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Ready</span>
         </header>
+
+        <label className="flex min-w-0 flex-wrap items-center gap-2 border-b border-nexus-subtle px-3 py-2 text-[9px] text-slate-500 sm:justify-end sm:px-5">
+          <span className="shrink-0">Chat model</span>
+          <select aria-label="Chat model" value={activeModelId ?? ''} disabled={modelsLoading || !configuredModels.length} onChange={(event) => {
+            const value = event.target.value
+            setPreferences((current) => ({ ...current, general: { ...current.general, chatModelId: value || null } }))
+            setLaunchNotice('')
+          }} className="min-h-10 min-w-0 max-w-full flex-1 rounded-lg border border-nexus-subtle bg-nexus-input px-2 text-[10px] text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:text-slate-600 sm:flex-initial sm:min-w-56">
+            {!activeModelId && <option value="">{modelsLoading ? 'Loading model registry…' : configuredModels.length ? 'Select a configured model' : 'No configured model available'}</option>}
+            {configuredModels.map((model) => <option key={model.selectionId} value={model.selectionId}>{model.displayName} · {model.providerName}</option>)}
+          </select>
+          {modelsLoading && <span role="status">Loading models…</span>}
+          {!modelsLoading && modelSnapshot?.error && <span role="alert" className="text-rose-300">{modelSnapshot.error}</span>}
+          {!modelsLoading && modelRegistry && !modelSnapshot.error && <span className="hidden text-slate-600 lg:inline">{activeModel ? 'Configured · availability not live-verified' : 'Choose a configured model'}</span>}
+        </label>
 
         {launchNotice && <p role="alert" className="border-b border-amber-300/10 bg-amber-300/[0.035] px-4 py-2 text-center text-xs text-amber-200/80">{launchNotice}</p>}
 
@@ -385,7 +577,14 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
                 <ChatEmptyState onSuggest={sendMessage} />
               ) : (
                 <>
-                  {messages.map((message) => <ChatMessage key={message.id} message={message} />)}
+                  {messages.map((message) => <ChatMessage
+                    key={message.id}
+                    message={message}
+                    onConfirmTask={confirmTaskProposal}
+                    onCancelTask={cancelTaskProposal}
+                    onConfirmTaskEdit={confirmTaskEditProposal}
+                    onCancelTaskEdit={cancelTaskEditProposal}
+                  />)}
                   {isTyping && <ChatTypingIndicator />}
                 </>
               )}
@@ -394,15 +593,23 @@ function AuthenticatedChatPage({ userId, launchRequest, onLaunchConsumed }) {
           </AnimatePresence>
         </div>
 
-        <div className="shrink-0 border-t border-white/[0.05] bg-[#090b17]/70 px-3 pb-3 pt-3 sm:px-5 sm:pb-4">
-          <div className="mx-auto w-full max-w-3xl"><ChatComposer onSend={sendMessage} disabled={typingId !== null || !activeConversation} uploading={Boolean(uploadProgress)} enterToSend={preferences.general.enterToSend} documents={activeConversation?.documents ?? []} uploadProgress={uploadProgress?.conversationId === activeId ? uploadProgress : null} uploadError={uploadError} onUpload={uploadDocument} onRemoveDocument={removeDocument} webSearchEnabled={webSearchEnabled} onToggleWebSearch={toggleWebSearch} /><p className="mt-2 text-center text-[9px] text-slate-700">Gemini responses may not always be accurate.</p></div>
+        <div className="shrink-0 border-t border-nexus-subtle bg-nexus-panel/70 px-3 pb-3 pt-3 sm:px-5 sm:pb-4">
+          <div className="mx-auto w-full max-w-3xl">
+            {isAnonymous && guestQuota && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">{guestQuota.remaining} of {guestQuota.limit} guest messages remaining</p>}
+            {isAnonymous && quotaLoadError && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">Guest message availability could not be loaded. Chat remains available.</p>}
+            {isAnonymous && quotaBusy && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-amber-200/80">All available guest message slots are processing. Please try again shortly.</p>}
+            {isAnonymous && quotaExhausted
+              ? <GuestChatQuotaGate limit={guestQuota?.limit ?? 10} onNavigate={onNavigate} />
+              : <ChatComposer onSend={sendMessage} onSummarize={summarizeDocuments} disabled={typingId !== null || !activeConversation || modelsLoading || !activeModelId} uploading={Boolean(uploadProgress)} enterToSend={preferences.general.enterToSend} documents={activeConversation?.documents ?? []} uploadProgress={uploadProgress?.conversationId === activeId ? uploadProgress : null} uploadError={uploadError} onUpload={uploadDocument} onRemoveDocument={removeDocument} webSearchEnabled={webSearchEnabled} onToggleWebSearch={toggleWebSearch} />}
+            <p className="mt-2 text-center text-[9px] text-slate-700">AI responses can be inaccurate. Provider availability is not live-verified.</p>
+          </div>
         </div>
       </div>
 
       <AnimatePresence>
         {historyOpen && <>
           <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-0 z-40 bg-black/60 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setHistoryOpen(false)} />
-          <motion.div ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Chat history" tabIndex={-1} initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 left-0 z-50 w-[min(290px,calc(100vw-2rem))] bg-[#080a17] pb-[env(safe-area-inset-bottom)] shadow-2xl lg:hidden">
+          <motion.div ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Chat history" tabIndex={-1} initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 left-0 z-50 w-[min(290px,calc(100vw-2rem))] bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl lg:hidden">
             <ChatHistoryPanel mobile conversations={conversations} activeId={activeId} onSelect={selectConversation} onNewChat={startNewChat} onClose={() => setHistoryOpen(false)} onRename={renameChat} onDelete={deleteChat} />
           </motion.div>
         </>}

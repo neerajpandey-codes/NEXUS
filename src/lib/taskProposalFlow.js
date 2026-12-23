@@ -1,0 +1,70 @@
+export async function confirmTaskProposal({
+  messageId, ownerUserId, proposal, controllers, updateProposal, createTask, notifyTasksUpdated,
+}) {
+  if (!proposal || ['saving', 'saved', 'cancelled'].includes(proposal.status)
+    || controllers.has(messageId)) return false
+  const controller = new AbortController()
+  controllers.set(messageId, controller)
+  updateProposal({ ...proposal, status: 'saving', error: '' })
+  try {
+    await createTask({
+      title: proposal.title,
+      description: proposal.description,
+      dueAt: proposal.dueAt,
+      timezone: proposal.timezone,
+    }, { signal: controller.signal, idempotencyKey: proposal.confirmationKey })
+    if (controller.signal.aborted || controllers.get(messageId) !== controller) return false
+    updateProposal({ ...proposal, status: 'saved', error: '' })
+    notifyTasksUpdated(ownerUserId)
+    return true
+  } catch (error) {
+    if (!controller.signal.aborted && controllers.get(messageId) === controller) {
+      updateProposal({
+        ...proposal,
+        status: 'pending',
+        error: error.message || 'The task could not be saved. Review it and try again.',
+      })
+    }
+    return false
+  } finally {
+    if (controllers.get(messageId) === controller) controllers.delete(messageId)
+  }
+}
+
+export async function confirmTaskEditProposal({
+  messageId, ownerUserId, proposal, controllers, updateProposal, updateTask, notifyTasksUpdated,
+}) {
+  if (!proposal || ['saving', 'saved', 'cancelled'].includes(proposal.status)
+    || controllers.has(messageId)) return false
+  const controller = new AbortController()
+  controllers.set(messageId, controller)
+  updateProposal({ ...proposal, status: 'saving', error: '' })
+  try {
+    await updateTask(proposal.taskId, proposal.updates, {
+      signal: controller.signal,
+      idempotencyKey: proposal.confirmationKey,
+      expectedUpdatedAt: proposal.expectedUpdatedAt,
+    })
+    if (controller.signal.aborted || controllers.get(messageId) !== controller) return false
+    updateProposal({ ...proposal, status: 'saved', error: '' })
+    notifyTasksUpdated(ownerUserId)
+    return true
+  } catch (error) {
+    if (!controller.signal.aborted && controllers.get(messageId) === controller) {
+      updateProposal({
+        ...proposal,
+        status: 'pending',
+        error: error.message || 'The task could not be updated. Review it and try again.',
+      })
+    }
+    return false
+  } finally {
+    if (controllers.get(messageId) === controller) controllers.delete(messageId)
+  }
+}
+
+export function cancelTaskProposal(proposal, updateProposal) {
+  if (!proposal || ['saving', 'saved', 'cancelled'].includes(proposal.status)) return false
+  updateProposal({ ...proposal, status: 'cancelled', error: '' })
+  return true
+}
