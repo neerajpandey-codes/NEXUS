@@ -12,7 +12,7 @@ import useSettingsPreferences from '../../hooks/useSettingsPreferences.js'
 import { useAuth } from '../../context/AuthContext.js'
 import { dispatchDashboardPrompt } from '../../lib/dashboardWorkspace.js'
 import { resolveSelectedChatModel } from '../../lib/chatModelSelection.js'
-import { createUserTask, fetchChatModelRegistry, fetchChatQuota, GuestChatQuotaError, sendChatMessage, updateUserTask, uploadPdf } from '../../lib/api.js'
+import { createUserTask, deleteUserTask, fetchChatModelRegistry, fetchChatQuota, GuestChatQuotaError, sendChatMessage, updateUserTask, uploadPdf } from '../../lib/api.js'
 import { useModalFocus } from '../../hooks/useModalFocus.js'
 import {
   deleteConversationDocuments,
@@ -35,6 +35,7 @@ import {
 import { browserTimeZone, notifyUserTasksUpdated } from '../../lib/personalWorkspace.js'
 import {
   cancelTaskProposal as cancelTaskProposalAction,
+  confirmTaskDeleteProposal as confirmTaskDeleteProposalAction,
   confirmTaskEditProposal as confirmTaskEditProposalAction,
   confirmTaskProposal as confirmTaskProposalAction,
 } from '../../lib/taskProposalFlow.js'
@@ -402,6 +403,11 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
           status: 'pending',
         } } : {}),
         ...(reply.taskEditPending ? { taskEditPending: true } : {}),
+        ...(reply.taskDeleteProposal ? { taskDeleteProposal: {
+          ...reply.taskDeleteProposal,
+          status: 'pending',
+        } } : {}),
+        ...(reply.taskDeletePending ? { taskDeletePending: true } : {}),
         webSearch: webSearchEnabled,
         time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
       }
@@ -514,6 +520,39 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
     )
   }
 
+  const updateTaskDeleteProposal = (conversationId, messageId, taskDeleteProposal) => {
+    setConversations((current) => current.map((conversation) => conversation.id === conversationId
+      ? { ...conversation, messages: conversation.messages.map((message) => message.id === messageId
+        ? { ...message, taskDeleteProposal }
+        : message) }
+      : conversation))
+  }
+
+  const confirmTaskDeleteProposal = async (messageId) => {
+    const conversationId = activeId
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    const proposal = message?.taskDeleteProposal
+    if (!proposal) return
+    return confirmTaskDeleteProposalAction({
+      messageId,
+      ownerUserId: userId,
+      proposal,
+      controllers: taskConfirmationControllersRef.current,
+      updateProposal: (nextProposal) => updateTaskDeleteProposal(conversationId, messageId, nextProposal),
+      deleteTask: deleteUserTask,
+      notifyTasksUpdated: notifyUserTasksUpdated,
+    })
+  }
+
+  const cancelTaskDeleteProposal = (messageId) => {
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    if (!message?.taskDeleteProposal) return
+    cancelTaskProposalAction(
+      message.taskDeleteProposal,
+      (nextProposal) => updateTaskDeleteProposal(activeId, messageId, nextProposal),
+    )
+  }
+
   const summarizeDocuments = () => {
     if (!activeConversation?.documents?.length || typingId !== null) return
     void sendMessage('Summarize the attached PDF documents. Give a concise overview and cite the source filename and page number for key points. If the retrieved passages do not support a point, say so instead of guessing.')
@@ -584,6 +623,8 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
                     onCancelTask={cancelTaskProposal}
                     onConfirmTaskEdit={confirmTaskEditProposal}
                     onCancelTaskEdit={cancelTaskEditProposal}
+                    onConfirmTaskDelete={confirmTaskDeleteProposal}
+                    onCancelTaskDelete={cancelTaskDeleteProposal}
                   />)}
                   {isTyping && <ChatTypingIndicator />}
                 </>

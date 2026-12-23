@@ -87,6 +87,15 @@ class UserWorkspaceStore:
                     )"""
                 )
                 connection.execute(
+                    """CREATE TABLE IF NOT EXISTS nexus_task_delete_confirmations (
+                        owner_user_id TEXT NOT NULL,
+                        confirmation_key TEXT NOT NULL,
+                        task_id TEXT NOT NULL,
+                        request_hash TEXT NOT NULL,
+                        PRIMARY KEY(owner_user_id, confirmation_key)
+                    )"""
+                )
+                connection.execute(
                     "CREATE INDEX IF NOT EXISTS nexus_tasks_owner_due "
                     "ON nexus_tasks(owner_user_id, status, due_at)"
                 )
@@ -245,16 +254,50 @@ class UserWorkspaceStore:
             ).fetchone()
         return self._task(row) if row else None
 
-    def delete_task(self, user_id: str | UUID, task_id: str) -> bool:
+    def delete_task(
+        self, user_id: str | UUID, task_id: str, *,
+        expected_updated_at: str | None = None, confirmation_key: str | None = None,
+    ) -> bool:
         owner = self._owner(user_id)
         safe_id = str(UUID(task_id))
+        safe_key = str(UUID(confirmation_key)) if confirmation_key is not None else None
         self.initialize()
+        request_hash = hashlib.sha256(json.dumps(
+            {"task_id": safe_id, "expected_updated_at": expected_updated_at},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if safe_key is not None:
+                prior_confirmation = connection.execute(
+                    "SELECT task_id, request_hash FROM nexus_task_delete_confirmations "
+                    "WHERE owner_user_id = ? AND confirmation_key = ?",
+                    (owner, safe_key),
+                ).fetchone()
+                if prior_confirmation is not None:
+                    if prior_confirmation["task_id"] != safe_id or prior_confirmation["request_hash"] != request_hash:
+                        raise TaskIdempotencyConflict
+                    # Safe replay: this exact deletion already committed.
+                    return True
+            existing = connection.execute(
+                "SELECT updated_at FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                (owner, safe_id),
+            ).fetchone()
+            if existing is None:
+                return False
+            if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
+                raise TaskVersionConflict
             deleted = connection.execute(
                 "DELETE FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
                 (owner, safe_id),
             ).rowcount
+            if deleted == 1 and safe_key is not None:
+                connection.execute(
+                    "INSERT INTO nexus_task_delete_confirmations "
+                    "(owner_user_id, confirmation_key, task_id, request_hash) VALUES (?, ?, ?, ?)",
+                    (owner, safe_key, safe_id, request_hash),
+                )
         return deleted == 1
 
     def list_memories(self, user_id: str | UUID) -> list[dict]:

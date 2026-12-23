@@ -68,3 +68,35 @@ export function cancelTaskProposal(proposal, updateProposal) {
   updateProposal({ ...proposal, status: 'cancelled', error: '' })
   return true
 }
+
+export async function confirmTaskDeleteProposal({
+  messageId, ownerUserId, proposal, controllers, updateProposal, deleteTask, notifyTasksUpdated,
+}) {
+  if (!proposal || ['saving', 'saved', 'cancelled'].includes(proposal.status)
+    || controllers.has(messageId)) return false
+  const controller = new AbortController()
+  controllers.set(messageId, controller)
+  updateProposal({ ...proposal, status: 'saving', error: '' })
+  try {
+    await deleteTask(proposal.taskId, {
+      signal: controller.signal,
+      idempotencyKey: proposal.confirmationKey,
+      expectedUpdatedAt: proposal.expectedUpdatedAt,
+    })
+    if (controller.signal.aborted || controllers.get(messageId) !== controller) return false
+    updateProposal({ ...proposal, status: 'saved', error: '' })
+    notifyTasksUpdated(ownerUserId)
+    return true
+  } catch (error) {
+    if (!controller.signal.aborted && controllers.get(messageId) === controller) {
+      updateProposal({
+        ...proposal,
+        status: 'pending',
+        error: error.message || 'The task could not be deleted. Review it and try again.',
+      })
+    }
+    return false
+  } finally {
+    if (controllers.get(messageId) === controller) controllers.delete(messageId)
+  }
+}

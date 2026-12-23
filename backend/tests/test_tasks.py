@@ -177,3 +177,26 @@ def test_task_idempotency_keys_are_isolated_by_verified_owner(workspace):
     assert a.json()["id"] != b.json()["id"]
     assert store.list_tasks(USER_A)[0]["title"] == "User A task"
     assert store.list_tasks(USER_B)[0]["title"] == "User B task"
+
+
+def test_task_delete_idempotency_replay_conflict_and_ownership(workspace):
+    identity, store = workspace
+    first = request("POST", "/tasks", {"title": "Delete me"}).json()
+    second = request("POST", "/tasks", {"title": "Keep me"}).json()
+    key = "22222222-2222-4222-8222-222222222222"
+    headers = {"X-Task-Updated-At": first["updated_at"], "Idempotency-Key": key}
+    assert request("DELETE", f"/tasks/{first['id']}", None, headers).status_code == 204
+    # Exact replay succeeds without error even though the task is gone.
+    assert request("DELETE", f"/tasks/{first['id']}", None, headers).status_code == 204
+    # Same key for a different task is a conflict and deletes nothing.
+    conflict = request("DELETE", f"/tasks/{second['id']}", None, headers)
+    assert conflict.status_code == 409
+    assert store.get_task(identity["user"].user_id, second["id"]) is not None
+    # Another user cannot delete it, with or without headers.
+    identity["user"] = VerifiedUser(USER_B, False)
+    assert request("DELETE", f"/tasks/{second['id']}").status_code == 404
+    assert store.get_task(USER_A, second["id"]) is not None
+    # Plain delete without headers still works for the owner (My Tasks page).
+    identity["user"] = VerifiedUser(USER_A, True)
+    assert request("DELETE", f"/tasks/{second['id']}").status_code == 204
+    assert request("DELETE", f"/tasks/{second['id']}").status_code == 404

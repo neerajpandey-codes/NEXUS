@@ -23,10 +23,13 @@ from app.services.task_assistant import (
     TASK_EDIT_MAX_DESCRIPTION_CHARS,
     build_task_edit_context,
     is_task_edit_intent_candidate,
+    is_task_delete_intent_candidate,
     is_explicit_task_creation_request,
     is_task_intent_candidate,
     parse_task_edit_output,
+    parse_task_delete_output,
     pending_task_edit_request,
+    pending_task_delete_request,
     parse_task_assistant_output,
     select_task_edit_candidates,
 )
@@ -94,6 +97,17 @@ def _edit_decision(action, **values):
         "clear_due": False,
         "local_date": None,
         "local_time": None,
+        "clarification": None,
+        "response": None,
+    }
+    return __import__("json").dumps({**base, **values})
+
+
+def _delete_decision(action, **values):
+    base = {
+        "action": action,
+        "task_id": None,
+        "matched_task_ids": [],
         "clarification": None,
         "response": None,
     }
@@ -670,6 +684,159 @@ def test_stale_task_edit_confirmation_returns_conflict(chat_env, monkeypatch):
     chat_env.update_task(USER_A, task["id"], {"title": "Changed elsewhere"})
     response = _task_request(
         "PATCH", f"/tasks/{task['id']}", {"title": "AI proposal"},
+        {"X-Task-Updated-At": task["updated_at"], "Idempotency-Key": "11111111-1111-4111-8111-111111111111"},
+    )
+    assert response.status_code == 409
+    assert chat_env.get_task(USER_A, task["id"])["title"] == "Changed elsewhere"
+
+
+@pytest.mark.parametrize("message", [
+    "Delete my DSA practice task.",
+    "Remove the assignment task please.",
+    "Can you delete my study task?",
+    "Please remove my DSA practice task",
+])
+def test_task_delete_phrases_are_detected(message):
+    assert is_task_delete_intent_candidate(message)
+    assert not is_task_edit_intent_candidate(message)
+
+
+@pytest.mark.parametrize("message", [
+    "How do I delete a task in this app?",
+    "If I deleted my study task, what would happen?",
+    "Explain how task deletion works.",
+    "Delete this chat message.",
+])
+def test_ordinary_and_hypothetical_messages_do_not_trigger_task_delete(message):
+    assert not is_task_delete_intent_candidate(message)
+
+
+def _delete_task_dict(task_id=1, title="DSA practice"):
+    return {
+        "id": str(UUID(int=task_id)), "title": title, "description": "", "due_at": None,
+        "timezone": "UTC", "status": "pending", "created_at": "2030-04-01T00:00:00Z",
+        "updated_at": "2030-04-01T00:00:00Z", "completed_at": None,
+    }
+
+
+def test_task_delete_proposal_validates_owned_target():
+    current = _delete_task_dict()
+    response, action, proposal = parse_task_delete_output(
+        _delete_decision("proposal", task_id=current["id"], matched_task_ids=[current["id"]]),
+        tasks=[current],
+    )
+    assert action == "proposal"
+    assert proposal.task_id == UUID(current["id"])
+    assert proposal.existing.title == "DSA practice"
+    assert "Nothing has been deleted yet" in response
+
+
+def test_task_delete_ambiguous_not_found_and_foreign_id_fail_safely():
+    tasks = [_delete_task_dict(1, "DSA practice"), _delete_task_dict(2, "DSA practice evening")]
+    response, action, proposal = parse_task_delete_output(
+        _delete_decision("ambiguous", matched_task_ids=[item["id"] for item in tasks]), tasks=tasks,
+    )
+    assert action == "ambiguous" and proposal is None
+    assert "DSA practice evening" in response
+    response, action, proposal = parse_task_delete_output(_delete_decision("not_found"), tasks=[])
+    assert action == "not_found" and proposal is None
+    foreign = str(UUID(int=99))
+    with pytest.raises(TaskAssistantParseError):
+        parse_task_delete_output(
+            _delete_decision("proposal", task_id=foreign, matched_task_ids=[foreign]), tasks=tasks,
+        )
+
+
+def test_task_delete_route_returns_proposal_without_deleting_then_confirmation_deletes_once(chat_env, monkeypatch):
+    from app.api.routes import tasks as task_route
+
+    monkeypatch.setattr(task_route, "workspace_store", chat_env)
+    task = _add_task(chat_env, "DSA practice", due_at=datetime(2030, 4, 5, 12, 30, tzinfo=timezone.utc))
+    other = _add_task(chat_env, "Read history")
+    monkeypatch.setattr(chat_route, "generate_chat_reply", lambda *_a, **_k: _delete_decision(
+        "proposal", task_id=task["id"], matched_task_ids=[task["id"]],
+    ))
+    response = _post({"message": "Delete my DSA practice task", "timezone": "UTC"})
+    assert response.status_code == 200
+    proposal = response.json()["task_delete_proposal"]
+    assert proposal["task_id"] == task["id"]
+    assert proposal["existing"]["title"] == "DSA practice"
+    # Nothing deleted before confirmation.
+    assert chat_env.get_task(USER_A, task["id"]) is not None
+
+    headers = {
+        "X-Task-Updated-At": proposal["expected_updated_at"],
+        "Idempotency-Key": proposal["confirmation_key"],
+    }
+    first = _task_request("DELETE", f"/tasks/{task['id']}", None, headers)
+    replay = _task_request("DELETE", f"/tasks/{task['id']}", None, headers)
+    assert first.status_code == replay.status_code == 204
+    assert chat_env.get_task(USER_A, task["id"]) is None
+    assert chat_env.get_task(USER_A, other["id"]) is not None
+
+
+def test_task_delete_ambiguous_candidates_clarify_then_follow_up_resolves(chat_env, monkeypatch):
+    first = _add_task(chat_env, "DSA practice morning")
+    second = _add_task(chat_env, "DSA practice evening")
+    generator = __import__("unittest.mock", fromlist=["Mock"]).Mock()
+    monkeypatch.setattr(chat_route, "generate_chat_reply", generator)
+    response = _post({"message": "Delete my DSA practice task", "timezone": "UTC"})
+    assert response.status_code == 200
+    assert response.json()["task_delete_pending"] is True
+    assert "task_delete_proposal" not in response.json()
+    assert "more than one task" in response.json()["response"]
+    generator.assert_not_called()
+    assert chat_env.get_task(USER_A, first["id"]) is not None
+    assert chat_env.get_task(USER_A, second["id"]) is not None
+
+    monkeypatch.setattr(chat_route, "generate_chat_reply", lambda *_a, **_k: _delete_decision(
+        "proposal", task_id=second["id"], matched_task_ids=[second["id"]],
+    ))
+    follow_up = _post({
+        "message": "DSA practice evening",
+        "history": [
+            {"role": "user", "content": "Delete my DSA practice task"},
+            {"role": "assistant", "content": response.json()["response"], "task_delete_pending": True},
+        ],
+        "timezone": "UTC",
+    })
+    assert follow_up.status_code == 200
+    assert follow_up.json()["task_delete_proposal"]["task_id"] == second["id"]
+    assert chat_env.get_task(USER_A, second["id"]) is not None
+
+
+def test_pending_delete_marker_requires_immediately_preceding_assistant_turn():
+    from app.schemas.chat import ChatHistoryTurn
+
+    original = ChatHistoryTurn(role="user", content="Delete my DSA practice task")
+    pending = ChatHistoryTurn(role="assistant", content="Which one?", task_delete_pending=True)
+    assert pending_task_delete_request([original, pending]) == original.content
+    assert pending_task_delete_request([original, ChatHistoryTurn(role="assistant", content="Another topic")]) is None
+    assert pending_task_delete_request([ChatHistoryTurn(role="user", content="Tell me about DSA"), pending]) is None
+
+
+def test_task_delete_route_does_not_disclose_or_accept_another_users_task(chat_env, monkeypatch):
+    _add_task(chat_env, "User A task")
+    foreign = _add_task(chat_env, "Private foreign task", owner=UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"))
+    monkeypatch.setattr(chat_route, "generate_chat_reply", lambda *_a, **_k: _delete_decision(
+        "proposal", task_id=foreign["id"], matched_task_ids=[foreign["id"]],
+    ))
+    response = _post({"message": "Delete my User A task", "timezone": "UTC"})
+    assert response.status_code == 200
+    assert "task_delete_proposal" not in response.json()
+    assert "couldn't safely prepare" in response.json()["response"].lower()
+    assert "Private foreign task" not in response.text
+    assert chat_env.get_task(UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"), foreign["id"]) is not None
+
+
+def test_stale_task_delete_confirmation_returns_conflict_and_keeps_task(chat_env, monkeypatch):
+    from app.api.routes import tasks as task_route
+
+    monkeypatch.setattr(task_route, "workspace_store", chat_env)
+    task = _add_task(chat_env, "Study")
+    chat_env.update_task(USER_A, task["id"], {"title": "Changed elsewhere"})
+    response = _task_request(
+        "DELETE", f"/tasks/{task['id']}", None,
         {"X-Task-Updated-At": task["updated_at"], "Idempotency-Key": "11111111-1111-4111-8111-111111111111"},
     )
     assert response.status_code == 409

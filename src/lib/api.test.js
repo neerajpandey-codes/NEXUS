@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { ApiConfigurationError, assertApiConfigured, createAuthenticatedFetch, createImageGenerationIdempotencyManager, createUserTask, deleteImageHistoryEntry, enhanceImagePrompt, fetchChatModelRegistry, fetchChatQuota, fetchConfiguredChatModel, fetchUserTasks, fetchWorkspaceProviderStatus, fetchImageContent, fetchOwnerProfile, saveOwnerProfile, generateImage, generateImageVariations, getImageHistory, getImageProviderRegistry, GuestChatQuotaError, resolveApiConfiguration, sendChatMessage, updateUserTask, uploadPdf } from './api.js'
+import { ApiConfigurationError, assertApiConfigured, createAuthenticatedFetch, createImageGenerationIdempotencyManager, createUserTask, deleteImageHistoryEntry, deleteUserTask, enhanceImagePrompt, fetchChatModelRegistry, fetchChatQuota, fetchConfiguredChatModel, fetchUserTasks, fetchWorkspaceProviderStatus, fetchImageContent, fetchOwnerProfile, saveOwnerProfile, generateImage, generateImageVariations, getImageHistory, getImageProviderRegistry, GuestChatQuotaError, resolveApiConfiguration, sendChatMessage, updateUserTask, uploadPdf } from './api.js'
 import { createImageObjectUrlCache } from '../hooks/useAuthenticatedImage.js'
 import { getConversationContext, initialConversations } from '../data/chatData.js'
 
@@ -1135,4 +1135,58 @@ test('uploadPdf reports byte progress and parses extracted document data', async
   assert.equal(MockXMLHttpRequest.lastInstance.url.endsWith('/api/documents/extract'), true)
   assert.equal(MockXMLHttpRequest.lastInstance.body.has('file'), true)
   assert.equal(MockXMLHttpRequest.lastInstance.headers, undefined)
+})
+
+test('sendChatMessage validates and exposes a user-owned task delete proposal', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    response: 'Review the deletion proposal.',
+    task_delete_proposal: {
+      task_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      expected_updated_at: '2030-04-01T00:00:00Z',
+      confirmation_key: '11111111-1111-4111-8111-111111111111',
+      existing: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'DSA practice', description: '',
+        due_at: '2030-04-05T12:30:00Z', timezone: 'UTC', status: 'pending',
+        created_at: '2030-04-01T00:00:00Z', updated_at: '2030-04-01T00:00:00Z', completed_at: null,
+      },
+    },
+  }), { status: 200 })
+  const reply = await sendChatMessage('Delete my DSA practice task', { timezone: 'UTC' })
+  assert.equal(reply.taskDeleteProposal.taskId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+  assert.equal(reply.taskDeleteProposal.existing.title, 'DSA practice')
+  assert.equal(reply.taskDeleteProposal.confirmationKey, '11111111-1111-4111-8111-111111111111')
+})
+
+test('sendChatMessage preserves the pending task-delete clarification marker and context forwards it', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    response: 'Which task did you mean?', task_delete_pending: true,
+  }), { status: 200 })
+  const reply = await sendChatMessage('Delete my DSA practice task', { timezone: 'UTC' })
+  assert.equal(reply.taskDeletePending, true)
+  const context = getConversationContext([
+    { role: 'user', content: 'Delete my DSA practice task' },
+    { role: 'assistant', content: 'Which one?', taskDeletePending: true },
+  ])
+  assert.deepEqual(context, [
+    { role: 'user', content: 'Delete my DSA practice task' },
+    { role: 'assistant', content: 'Which one?', task_delete_pending: true },
+  ])
+})
+
+test('deleteUserTask sends expected version and idempotency key only when provided', async () => {
+  let requestOptions
+  const taskId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  await deleteUserTask(taskId, {
+    expectedUpdatedAt: '2030-04-01T00:00:00Z',
+    idempotencyKey: '11111111-1111-4111-8111-111111111111',
+    request: async (_url, options) => { requestOptions = options; return new Response(null, { status: 204 }) },
+  })
+  assert.equal(requestOptions.method, 'DELETE')
+  assert.equal(requestOptions.headers['X-Task-Updated-At'], '2030-04-01T00:00:00Z')
+  assert.equal(requestOptions.headers['Idempotency-Key'], '11111111-1111-4111-8111-111111111111')
+  await deleteUserTask(taskId, {
+    request: async (_url, options) => { requestOptions = options; return new Response(null, { status: 204 }) },
+  })
+  assert.equal(requestOptions.headers['X-Task-Updated-At'], undefined)
+  assert.equal(requestOptions.headers['Idempotency-Key'], undefined)
 })

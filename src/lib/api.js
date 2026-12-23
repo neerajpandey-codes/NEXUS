@@ -500,6 +500,25 @@ function normalizeTaskEditProposal(value) {
   }
 }
 
+function normalizeTaskDeleteProposal(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || !resourceIdPattern.test(value.task_id)
+    || !resourceIdPattern.test(value.confirmation_key)
+    || typeof value.expected_updated_at !== 'string' || !Number.isFinite(Date.parse(value.expected_updated_at))) {
+    throw new Error('The task assistant returned an invalid delete proposal.')
+  }
+  const existing = normalizeTask(value.existing, 'task_delete_proposal.existing')
+  if (existing.id !== value.task_id) {
+    throw new Error('The task assistant returned an invalid delete proposal.')
+  }
+  return {
+    taskId: value.task_id,
+    expectedUpdatedAt: value.expected_updated_at,
+    existing,
+    confirmationKey: value.confirmation_key,
+  }
+}
+
 function normalizeMemory(value) {
   if (!value || typeof value !== 'object' || !resourceIdPattern.test(value.id)
     || typeof value.content !== 'string' || !value.content.trim() || value.content.length > 500
@@ -529,6 +548,8 @@ async function requestUserResource(path, { method = 'GET', body, signal, request
       ? 'Saved personal information could not be reached. Please try again.'
       : type === 'task-edit'
         ? 'The task update could not be reached. Please try again.'
+        : type === 'task-delete'
+          ? 'The task deletion could not be reached. Please try again.'
         : 'Your task list could not be reached. Please try again.')
   }
   if (response.status === 204 && response.ok) return null
@@ -543,6 +564,7 @@ async function requestUserResource(path, { method = 'GET', body, signal, request
     if (response.status === 404) throw new Error(type === 'memory' ? 'Saved information not found.' : 'Task not found.')
     if (response.status === 409 && type === 'memory') throw new Error('You have reached the saved-memory limit. Remove an item before adding another.')
     if (response.status === 409 && type === 'task-edit') throw new Error('This task changed or the confirmation was already used. Review the latest task before trying again.')
+    if (response.status === 409 && type === 'task-delete') throw new Error('This task changed or the confirmation was already used. Review the latest task before trying again.')
     if (response.status === 422) throw new Error(type === 'memory'
       ? 'Check the saved information and try again.'
       : 'Check the task details and try again.')
@@ -602,9 +624,20 @@ export async function completeUserTask(taskId, { signal, request = authenticated
   return normalizeTask(await requestUserResource(`tasks/${taskId}/complete`, { method: 'POST', signal, request }))
 }
 
-export async function deleteUserTask(taskId, { signal, request = authenticatedFetch } = {}) {
+export async function deleteUserTask(taskId, {
+  signal, request = authenticatedFetch, expectedUpdatedAt = null, idempotencyKey = null,
+} = {}) {
   if (!resourceIdPattern.test(taskId)) throw new Error('Invalid task identifier.')
-  await requestUserResource(`tasks/${taskId}`, { method: 'DELETE', signal, request })
+  if (expectedUpdatedAt !== null && (typeof expectedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(expectedUpdatedAt)))) throw new Error('The task proposal version is invalid. Please review it again.')
+  if (idempotencyKey !== null && !resourceIdPattern.test(idempotencyKey)) throw new Error('The task confirmation could not be safely identified. Please review the proposal again.')
+  const extraHeaders = {
+    ...(expectedUpdatedAt ? { 'X-Task-Updated-At': expectedUpdatedAt } : {}),
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  }
+  await requestUserResource(`tasks/${taskId}`, {
+    method: 'DELETE', signal, request, type: 'task-delete',
+    ...(Object.keys(extraHeaders).length ? { extraHeaders } : {}),
+  })
 }
 
 export async function fetchPersonalMemories({ signal, request = authenticatedFetch } = {}) {
@@ -733,12 +766,15 @@ export async function sendChatMessage(
     }
     const taskProposal = result.task_proposal == null ? null : normalizeTaskProposal(result.task_proposal)
     const taskEditProposal = result.task_edit_proposal == null ? null : normalizeTaskEditProposal(result.task_edit_proposal)
+    const taskDeleteProposal = result.task_delete_proposal == null ? null : normalizeTaskDeleteProposal(result.task_delete_proposal)
     return {
       response: result.response.trim(),
       sources: normalizeSources(result.sources),
       ...(taskProposal ? { taskProposal } : {}),
       ...(taskEditProposal ? { taskEditProposal } : {}),
       ...(result.task_edit_pending === true ? { taskEditPending: true } : {}),
+      ...(taskDeleteProposal ? { taskDeleteProposal } : {}),
+      ...(result.task_delete_pending === true ? { taskDeletePending: true } : {}),
       ...(Number.isInteger(result.guest_messages_remaining) && result.guest_messages_remaining >= 0
         ? { guestMessagesRemaining: result.guest_messages_remaining }
         : {}),

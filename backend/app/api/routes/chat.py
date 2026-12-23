@@ -21,7 +21,7 @@ from app.schemas.chat import (
     ProviderConfiguration,
     WorkspaceProviderStatusResponse,
 )
-from app.schemas.tasks import TaskEditProposalResponse, TaskProposalResponse
+from app.schemas.tasks import TaskDeleteProposalResponse, TaskEditProposalResponse, TaskProposalResponse
 from app.core.supabase_auth import VerifiedUser
 from app.services.chat_completion import generate_chat_reply
 from app.services.chat_model_registry import ChatModelSelectionError, build_chat_model_registry, provider_timeout_seconds, resolve_chat_model
@@ -37,6 +37,8 @@ from app.services.task_assistant import (
     TASK_PROPOSAL_INSTRUCTION,
     TASK_EDIT_INSTRUCTION,
     TASK_EDIT_CONTINUATION_INSTRUCTION,
+    TASK_DELETE_INSTRUCTION,
+    TASK_DELETE_CONTINUATION_INSTRUCTION,
     TASK_EDIT_MAX_CANDIDATES,
     TaskAssistantParseError,
     build_task_edit_context,
@@ -44,9 +46,12 @@ from app.services.task_assistant import (
     is_explicit_task_creation_request,
     is_task_intent_candidate,
     is_task_edit_intent_candidate,
+    is_task_delete_intent_candidate,
     pending_task_edit_request,
+    pending_task_delete_request,
     select_task_edit_candidates,
     parse_task_edit_output,
+    parse_task_delete_output,
     parse_task_assistant_output,
     resolve_user_timezone,
 )
@@ -294,6 +299,8 @@ def post_chat(
             task_proposal: TaskProposalResponse | None = None
             task_edit_proposal: TaskEditProposalResponse | None = None
             task_edit_pending = False
+            task_delete_proposal: TaskDeleteProposalResponse | None = None
+            task_delete_pending = False
 
             def call_chat(*, timeout: int, additional_instruction: str | None = None) -> str:
                 return generate_chat_reply(
@@ -308,9 +315,98 @@ def post_chat(
                     **({"personal_memory": personal_memory} if personal_memory else {}),
                 )
 
-            pending_edit_request = pending_task_edit_request(request.history)
-            is_edit_follow_up = pending_edit_request is not None
-            if is_task_edit_intent_candidate(request.message) or is_edit_follow_up:
+            pending_delete_request = pending_task_delete_request(request.history)
+            is_delete_follow_up = pending_delete_request is not None
+            if is_task_delete_intent_candidate(request.message) or is_delete_follow_up:
+                delete_timezone = request.timezone or "UTC"
+                try:
+                    delete_now = datetime.now(resolve_user_timezone(delete_timezone))
+                except TaskAssistantParseError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail={
+                            "code": "invalid_task_timezone",
+                            "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
+                        },
+                    ) from None
+                try:
+                    existing_tasks = workspace_store.list_tasks(current_user.user_id)
+                except (OSError, sqlite3.Error):
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Your task list is temporarily unavailable. Please try again.",
+                    ) from None
+                if not existing_tasks:
+                    response_text = "You do not have any saved tasks to delete yet."
+                else:
+                    # A clarification reply usually names the distinguishing
+                    # words; prefer it alone so the original broad wording
+                    # does not keep matching every candidate.
+                    candidate_tasks = (
+                        select_task_edit_candidates(request.message, existing_tasks)
+                        if is_delete_follow_up else []
+                    )
+                    if len(candidate_tasks) != 1:
+                        delete_reference = (
+                            f"{pending_delete_request}\n{request.message}"
+                            if pending_delete_request is not None else request.message
+                        )
+                        candidate_tasks = select_task_edit_candidates(delete_reference, existing_tasks)
+                    if is_delete_follow_up and len(candidate_tasks) > 1:
+                        exact = [
+                            task for task in candidate_tasks
+                            if str(task["title"]).strip().casefold() == request.message.strip().casefold()
+                        ]
+                        if len(exact) == 1:
+                            candidate_tasks = exact
+                    if not candidate_tasks:
+                        response_text = "I couldn't match that request to a saved task. Please mention a distinctive word from the task title."
+                        task_delete_pending = True
+                    elif len(candidate_tasks) > TASK_EDIT_MAX_CANDIDATES:
+                        response_text = "I found several possible tasks. Please include a more specific word from the task title so I can identify the right one."
+                        task_delete_pending = True
+                    elif len(candidate_tasks) > 1:
+                        choices = "; ".join(f'“{task["title"]}”' for task in candidate_tasks)
+                        response_text = f"I found more than one task that could match: {choices}. Please reply with more of the exact task title so I can identify the right one."
+                        task_delete_pending = True
+                    else:
+                        delete_started = time.monotonic()
+                        try:
+                            structured_output = call_chat(
+                                timeout=completion_timeout,
+                                additional_instruction=(
+                                    TASK_DELETE_INSTRUCTION
+                                    + ("\n\n" + TASK_DELETE_CONTINUATION_INSTRUCTION if is_delete_follow_up else "")
+                                    + (f"\n\nVerified owner context: {owner_instruction}" if owner_instruction else "")
+                                    + build_task_assistant_instruction(
+                                        timezone_name=delete_timezone,
+                                        now=delete_now,
+                                    )
+                                    + build_task_edit_context(candidate_tasks)
+                                ),
+                            )
+                            response_text, decision, task_delete_proposal = parse_task_delete_output(
+                                structured_output,
+                                tasks=existing_tasks,
+                                candidate_task_ids={str(task["id"]) for task in candidate_tasks},
+                            )
+                            if decision == "not_task":
+                                response_text = "I couldn't identify a task deletion to prepare. Please tell me which task you want deleted."
+                                task_delete_proposal = None
+                            elif decision in {"clarification", "ambiguous"}:
+                                task_delete_pending = True
+                        except TaskAssistantParseError as error:
+                            logger.warning(
+                                "task_delete_assistant_parse_failed category=invalid_structured_output exception_type=%s",
+                                type(error).__name__,
+                            )
+                            if completion_timeout - (time.monotonic() - delete_started) <= 0:
+                                raise ChatProviderTimeoutError from None
+                            response_text = "I couldn't safely prepare that task deletion. Please restate which task you want deleted and try again."
+                            task_delete_proposal = None
+            elif is_task_edit_intent_candidate(request.message) or pending_task_edit_request(request.history) is not None:
+                pending_edit_request = pending_task_edit_request(request.history)
+                is_edit_follow_up = pending_edit_request is not None
                 edit_reference = (
                     f"{pending_edit_request}\n{request.message}"
                     if pending_edit_request is not None else request.message
@@ -468,6 +564,8 @@ def post_chat(
             **({"task_proposal": task_proposal} if task_proposal is not None else {}),
             **({"task_edit_proposal": task_edit_proposal} if task_edit_proposal is not None else {}),
             **({"task_edit_pending": True} if task_edit_pending else {}),
+            **({"task_delete_proposal": task_delete_proposal} if task_delete_proposal is not None else {}),
+            **({"task_delete_pending": True} if task_delete_pending else {}),
         )
         guest_remaining = None
         if quota_reservation is not None:

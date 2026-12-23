@@ -5,8 +5,9 @@ import { normalizeSources } from '../../lib/sources.js'
 import ChatMarkdown from './ChatMarkdown.jsx'
 import TaskProposalCard from './TaskProposalCard.jsx'
 import TaskEditProposalCard from './TaskEditProposalCard.jsx'
+import TaskDeleteProposalCard from './TaskDeleteProposalCard.jsx'
 
-export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit }) {
+export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit, onConfirmTaskDelete, onCancelTaskDelete }) {
   const [copied, setCopied] = useState(false)
   const isAssistant = message.role === 'assistant'
   const sources = isAssistant ? normalizeSources(message.sources) : []
@@ -47,6 +48,13 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
           error={message.taskEditProposal.error}
           onConfirm={() => onConfirmTaskEdit?.(message.id)}
           onCancel={() => onCancelTaskEdit?.(message.id)}
+        />}
+        {isAssistant && message.taskDeleteProposal && <TaskDeleteProposalCard
+          proposal={message.taskDeleteProposal}
+          status={message.taskDeleteProposal.status}
+          error={message.taskDeleteProposal.error}
+          onConfirm={() => onConfirmTaskDelete?.(message.id)}
+          onCancel={() => onCancelTaskDelete?.(message.id)}
         />}
         {sources.length > 0 && <section aria-label="Sources" className="mt-3 rounded-xl border border-nexus-subtle bg-black/10 p-3">
           <h3 className="mb-2 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-500">Sources</h3>

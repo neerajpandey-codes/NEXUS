@@ -132,6 +132,24 @@ class TaskEditProposalResponse(BaseModel):
         return value
 
 
+class TaskDeleteProposalResponse(BaseModel):
+    """An owner-scoped deletion draft that still requires explicit confirmation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: UUID
+    expected_updated_at: datetime
+    existing: TaskResponse
+    confirmation_key: UUID
+
+    @field_validator("expected_updated_at")
+    @classmethod
+    def require_aware_version(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Task versions must include a timezone offset.")
+        return value
+
+
 class TaskListResponse(BaseModel):
     tasks: list[TaskResponse]
 

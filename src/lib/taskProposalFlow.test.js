@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cancelTaskProposal, confirmTaskEditProposal, confirmTaskProposal } from './taskProposalFlow.js'
+import { cancelTaskProposal, confirmTaskDeleteProposal, confirmTaskEditProposal, confirmTaskProposal } from './taskProposalFlow.js'
 
 const proposal = {
   title: 'Practise DSA', description: '', dueAt: null, timezone: 'UTC',
@@ -142,4 +142,52 @@ test('a background task-list refresh failure does not turn a persisted edit into
   assert.equal(updates.at(-1).status, 'saved')
   assert.equal(updates.at(-1).error, '')
   assert.match(refreshError.message, /task list could not be reached/)
+})
+
+test('task delete confirmation sends expected version once, double-confirm is blocked, refresh after success', async () => {
+  let resolveDelete
+  const calls = []
+  const updates = []
+  const events = []
+  const deleteProposal = {
+    taskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', expectedUpdatedAt: '2030-04-01T00:00:00Z',
+    confirmationKey: '11111111-1111-4111-8111-111111111111', status: 'pending',
+  }
+  const options = {
+    messageId: 'assistant-task-delete', ownerUserId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    proposal: deleteProposal, controllers: new Map(),
+    updateProposal: (value) => updates.push(value),
+    deleteTask: (...args) => { calls.push(args); return new Promise((resolve) => { resolveDelete = resolve }) },
+    notifyTasksUpdated: (id) => events.push(id),
+  }
+  const first = confirmTaskDeleteProposal(options)
+  assert.equal(await confirmTaskDeleteProposal(options), false)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], deleteProposal.taskId)
+  assert.equal(calls[0][1].expectedUpdatedAt, deleteProposal.expectedUpdatedAt)
+  assert.equal(calls[0][1].idempotencyKey, deleteProposal.confirmationKey)
+  resolveDelete()
+  assert.equal(await first, true)
+  assert.equal(updates.at(-1).status, 'saved')
+  assert.deepEqual(events, ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'])
+})
+
+test('task delete cancellation performs no API call and failure restores a retryable proposal', async () => {
+  const deleteProposal = {
+    taskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', expectedUpdatedAt: '2030-04-01T00:00:00Z',
+    confirmationKey: '11111111-1111-4111-8111-111111111111', status: 'pending',
+  }
+  const cancelUpdates = []
+  assert.equal(cancelTaskProposal(deleteProposal, (value) => cancelUpdates.push(value)), true)
+  assert.equal(cancelUpdates[0].status, 'cancelled')
+  const updates = []
+  const result = await confirmTaskDeleteProposal({
+    messageId: 'assistant-delete-error', ownerUserId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    proposal: deleteProposal, controllers: new Map(), updateProposal: (value) => updates.push(value),
+    deleteTask: async () => { throw new Error('The task deletion could not be reached. Please try again.') },
+    notifyTasksUpdated() { assert.fail('failed delete must not refresh tasks') },
+  })
+  assert.equal(result, false)
+  assert.equal(updates.at(-1).status, 'pending')
+  assert.match(updates.at(-1).error, /could not be reached/)
 })

@@ -328,3 +328,29 @@ test('guest and permanent UUIDs use valid, separate chat namespaces', () => {
   assert.equal(getChatStorageKey('not-a-user-id'), null)
   assert.equal(loadChatState(null, new MemoryStorage()), null)
 })
+
+test('pending task delete proposal and marker persist only in their account namespace and resume after refresh', () => {
+  const storage = new MemoryStorage()
+  const conversation = createConversation()
+  const messages = appendConversationMessage([conversation], conversation.id, {
+    id: 'assistant-delete-saving', role: 'assistant', content: 'Review this task deletion.',
+    taskDeletePending: true,
+    taskDeleteProposal: {
+      taskId: USER_A,
+      expectedUpdatedAt: '2030-04-01T00:00:00Z',
+      existing: {
+        id: USER_A, title: 'DSA practice', description: '', dueAt: null, timezone: 'UTC',
+        status: 'pending', createdAt: '2030-04-01T00:00:00Z', updatedAt: '2030-04-01T00:00:00Z', completedAt: null,
+      },
+      confirmationKey: '11111111-1111-4111-8111-111111111111',
+      status: 'saving',
+    },
+  })
+  saveChatState(USER_A, messages, conversation.id, storage)
+  const restored = loadChatState(USER_A, storage).conversations[0].messages[0]
+  assert.equal(restored.taskDeletePending, true)
+  assert.equal(restored.taskDeleteProposal.status, 'pending')
+  assert.equal(restored.taskDeleteProposal.existing.title, 'DSA practice')
+  assert.equal(restored.taskDeleteProposal.confirmationKey, '11111111-1111-4111-8111-111111111111')
+  assert.equal(loadChatState(USER_B, storage), null)
+})

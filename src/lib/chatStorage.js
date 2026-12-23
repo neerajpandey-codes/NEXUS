@@ -25,6 +25,7 @@ const normalizeMessage = (message) => {
   if (typeof message.time === 'string') normalized.time = message.time
   if (message.isError === true) normalized.isError = true
   if (message.role === 'assistant' && message.taskEditPending === true) normalized.taskEditPending = true
+  if (message.role === 'assistant' && message.taskDeletePending === true) normalized.taskDeletePending = true
   const sources = normalizeSources(message.sources)
   if (sources.length) normalized.sources = sources
   const proposal = message.taskProposal
@@ -76,6 +77,28 @@ const normalizeMessage = (message) => {
       }
       if (typeof editProposal.error === 'string' && editProposal.error.length <= 300) normalized.taskEditProposal.error = editProposal.error
     }
+  }
+  const deleteProposal = message.taskDeleteProposal
+  if (isRecord(deleteProposal) && typeof deleteProposal.taskId === 'string' && USER_ID_PATTERN.test(deleteProposal.taskId)
+    && typeof deleteProposal.expectedUpdatedAt === 'string' && Number.isFinite(Date.parse(deleteProposal.expectedUpdatedAt))
+    && typeof deleteProposal.confirmationKey === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(deleteProposal.confirmationKey)
+    && isRecord(deleteProposal.existing) && deleteProposal.existing.id === deleteProposal.taskId
+    && typeof deleteProposal.existing.title === 'string' && deleteProposal.existing.title.trim()
+    && typeof deleteProposal.existing.description === 'string'
+    && (deleteProposal.existing.dueAt === null || typeof deleteProposal.existing.dueAt === 'string' && Number.isFinite(Date.parse(deleteProposal.existing.dueAt)))
+    && typeof deleteProposal.existing.timezone === 'string'
+    && ['pending', 'completed'].includes(deleteProposal.existing.status)
+    && typeof deleteProposal.existing.createdAt === 'string' && typeof deleteProposal.existing.updatedAt === 'string'
+    && ['pending', 'saving', 'saved', 'cancelled'].includes(deleteProposal.status)) {
+    normalized.taskDeleteProposal = {
+      taskId: deleteProposal.taskId,
+      expectedUpdatedAt: deleteProposal.expectedUpdatedAt,
+      existing: deleteProposal.existing,
+      confirmationKey: deleteProposal.confirmationKey,
+      status: deleteProposal.status === 'saving' ? 'pending' : deleteProposal.status,
+    }
+    if (typeof deleteProposal.error === 'string' && deleteProposal.error.length <= 300) normalized.taskDeleteProposal.error = deleteProposal.error
   }
   return normalized
 }

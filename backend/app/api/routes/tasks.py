@@ -50,6 +50,18 @@ def _safe_storage_error(action: str) -> HTTPException:
     )
 
 
+def _normalize_expected_version(expected_updated_at: str | None) -> str | None:
+    if expected_updated_at is None:
+        return None
+    try:
+        parsed_version = datetime.fromisoformat(expected_updated_at.replace("Z", "+00:00"))
+        if parsed_version.tzinfo is None or parsed_version.utcoffset() is None:
+            raise ValueError
+        return parsed_version.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The task version is invalid. Review the task and try again.") from None
+
+
 @router.get("/tasks", response_model=TaskListResponse, tags=["tasks"])
 def list_tasks(
     include_completed: bool = Query(default=True),
@@ -95,15 +107,7 @@ def update_task(
     current_user: VerifiedUser = Depends(get_current_user),
 ) -> TaskResponse:
     _limit("update", current_user)
-    normalized_version = None
-    if expected_updated_at is not None:
-        try:
-            parsed_version = datetime.fromisoformat(expected_updated_at.replace("Z", "+00:00"))
-            if parsed_version.tzinfo is None or parsed_version.utcoffset() is None:
-                raise ValueError
-            normalized_version = parsed_version.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-        except ValueError:
-            raise HTTPException(status_code=422, detail="The task version is invalid. Review the task and try again.") from None
+    normalized_version = _normalize_expected_version(expected_updated_at)
     try:
         result = workspace_store.update_task(
             current_user.user_id,
@@ -147,11 +151,29 @@ def complete_task(
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["tasks"])
 def delete_task(
     task_id: UUID,
+    expected_updated_at: str | None = Header(default=None, alias="X-Task-Updated-At"),
+    confirmation_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
     current_user: VerifiedUser = Depends(get_current_user),
 ) -> Response:
     _limit("delete", current_user)
+    normalized_version = _normalize_expected_version(expected_updated_at)
     try:
-        deleted = workspace_store.delete_task(current_user.user_id, str(task_id))
+        deleted = workspace_store.delete_task(
+            current_user.user_id,
+            str(task_id),
+            expected_updated_at=normalized_version,
+            confirmation_key=str(confirmation_key) if confirmation_key else None,
+        )
+    except TaskVersionConflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This task changed after the proposal was created. Review the latest task and try again.",
+        ) from None
+    except TaskIdempotencyConflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This delete confirmation key was already used for a different task deletion.",
+        ) from None
     except (OSError, sqlite3.Error, ValueError):
         raise _safe_storage_error("task_delete") from None
     if not deleted:
