@@ -190,6 +190,10 @@ class ProviderConfiguration(BaseModel):
     model_id: str | None = None
     configuration_status: Literal["configured", "not_configured", "unsupported_configuration"]
     availability_status: Literal["not_verified"] = "not_verified"
+    # Last-known outcome from real requests (not a live probe).
+    last_status: Literal["ok", "error"] | None = None
+    last_category: str | None = None
+    last_checked_at: str | None = None
 
 
 class WorkspaceProviderStatusResponse(BaseModel):

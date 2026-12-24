@@ -762,20 +762,22 @@ def test_retryable_gemini_and_groq_failures_fall_back_in_order_to_free_openroute
     ChatProviderError("invalid_request", 400, "malformed request", http_status=502),
     ChatProviderError("invalid_response", 200, "bad provider response", http_status=502),
 ])
-def test_authentication_and_malformed_errors_do_not_fall_back(monkeypatch, failure):
+def test_authentication_and_malformed_errors_fall_back_to_next_provider(monkeypatch, failure):
     config = _fallback_settings()
     calls = []
-    behavior = {"google_gemini": failure, "groq": "must not run", "openrouter": "must not run"}
+    behavior = {"google_gemini": failure, "groq": "Groq answer", "openrouter": "must not run"}
     monkeypatch.setattr(
         "app.services.chat_completion._create_provider",
         lambda model, _configuration, *, gemini_generator: ScriptedProvider(model.provider_id, behavior, calls),
     )
-    with pytest.raises(ChatProviderError):
-        generate_chat_reply(
-            "question", model_selection_id=None, history=[], document_context=[],
-            configuration=config, timeout_seconds=60,
-        )
-    assert [item[0] for item in calls] == ["google_gemini"]
+    # Phase 8.1: provider-side invalid/auth failures fall through; another
+    # configured provider may accept the same request.
+    result = generate_chat_reply(
+        "question", model_selection_id=None, history=[], document_context=[],
+        configuration=config, timeout_seconds=60,
+    )
+    assert result == "Groq answer"
+    assert [item[0] for item in calls] == ["google_gemini", "groq"]
 
 
 def test_temporary_timeout_falls_back_but_existing_openai_selection_does_not(monkeypatch):

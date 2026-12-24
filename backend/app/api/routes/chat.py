@@ -140,10 +140,16 @@ def get_workspace_provider_status(
     """Report server configuration without performing live provider checks."""
     registry = build_chat_model_registry(settings)
     chat_model = registry.get(registry.default_model_id) if registry.default_model_id else None
+    _health = provider_health_snapshot().get(
+        chat_model.provider_id if chat_model else "google_gemini", {}
+    )
     chat_status = ProviderConfiguration(
         provider_id=chat_model.provider_id if chat_model else "google_gemini",
         model_id=chat_model.model_id if chat_model else (settings.gemini_model or None),
         configuration_status="configured" if chat_model and chat_model.configured else "not_configured",
+        last_status=_health.get("last_status"),
+        last_category=_health.get("last_category"),
+        last_checked_at=_health.get("last_checked_at"),
     )
 
     if settings.image_provider == "ovhcloud":

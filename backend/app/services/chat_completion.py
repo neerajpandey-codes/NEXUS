@@ -82,10 +82,17 @@ def _is_retryable_provider_failure(error: Exception) -> bool:
         return True
     if not isinstance(error, ChatProviderError):
         return False
+    # Provider-side invalid/config failures also fall through: another
+    # configured provider may accept the same request (live 2026-12-24:
+    # Gemini "invalid_argument" on a plain hello, OpenRouter never tried).
+    # User-caused validation (documents, timezone, task data) happens in
+    # the route before any provider call, so it never reaches this check.
     if error.category in {
         "rate_limited", "quota_exhausted", "provider_overloaded",
         "provider_unavailable", "network_error", "empty_response",
         "provider_error", "provider_timeout", "unavailable",
+        "invalid_request", "invalid_argument", "invalid_response",
+        "model_not_found", "authentication_or_permission",
     }:
         return True
     return error.provider_status in {408, 425, 429, 500, 502, 503, 504}

@@ -4,7 +4,9 @@ import GlassCard from '../ui/GlassCard.jsx'
 import { fetchWorkspaceProviderStatus } from '../../lib/api.js'
 
 function statusLabel(provider) {
-  if (provider.configuration_status === 'configured') return 'Configured · live status not checked'
+  if (provider.last_status === 'ok') return 'Last known: worked on a real request'
+  if (provider.last_status === 'error') return `Last known: failed (${String(provider.last_category || 'unavailable').replaceAll('_', ' ')})`
+  if (provider.configuration_status === 'configured') return 'Configured · not used yet since server start'
   if (provider.configuration_status === 'unsupported_configuration') return 'Unsupported server configuration'
   return 'Not configured'
 }

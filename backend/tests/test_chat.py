@@ -168,12 +168,18 @@ def test_provider_status_reports_configuration_without_claiming_live_health(
         "model_id": "chat-test-model",
         "configuration_status": "configured",
         "availability_status": "not_verified",
+        "last_status": None,
+        "last_category": None,
+        "last_checked_at": None,
     }
     assert result["image"] == {
         "provider_id": "ovhcloud",
         "model_id": "stable-diffusion-xl-base-v10",
         "configuration_status": "configured",
         "availability_status": "not_verified",
+        "last_status": None,
+        "last_category": None,
+        "last_checked_at": None,
     }
     assert "server-only-test-key" not in response.text
 
