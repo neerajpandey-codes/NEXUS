@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Cpu, PanelLeft, PanelRight, Sparkles, X } from 'lucide-react'
 import { getConversationContext, initialConversations } from '../../data/chatData.js'
@@ -740,7 +741,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
           </AnimatePresence>
         </div>
 
-        <div className="shrink-0 bg-nexus-background px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 sm:px-5 sm:pb-5">
+        <div className="shrink-0 bg-nexus-background px-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1.5 sm:px-5 sm:pb-3">
           <div className="nexus-chat-column">
             {isAnonymous && guestQuota && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">{guestQuota.remaining} of {guestQuota.limit} guest messages remaining</p>}
             {isAnonymous && quotaLoadError && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">Guest message availability could not be loaded. Chat remains available.</p>}
@@ -748,7 +749,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
             {isAnonymous && quotaExhausted
               ? <GuestChatQuotaGate limit={guestQuota?.limit ?? 10} onNavigate={onNavigate} />
               : <ChatComposer onSend={sendMessage} onSummarize={summarizeDocuments} disabled={typingId !== null || !activeConversation || modelsLoading || !activeModelId} uploading={Boolean(uploadProgress)} enterToSend={preferences.general.enterToSend} documents={activeConversation?.documents ?? []} uploadProgress={uploadProgress?.conversationId === activeId ? uploadProgress : null} uploadError={uploadError} onUpload={uploadDocument} onRemoveDocument={removeDocument} webSearchEnabled={webSearchEnabled} onToggleWebSearch={toggleWebSearch} voiceInputEnabled={preferences.voice?.inputEnabled !== false} />}
-            <p className="mt-2 text-center text-[11px] text-slate-600">AI responses can be inaccurate. Provider availability is not live-verified.</p>
+            <p className="mt-1.5 text-center text-[10px] leading-4 text-slate-600">AI responses can be inaccurate.</p>
           </div>
         </div>
       </div>
@@ -757,20 +758,26 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
         {renderModelPanel('rail')}
       </aside>}
 
+      {typeof document !== 'undefined' && createPortal(
       <AnimatePresence>
         {historyOpen && <>
-          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-0 z-40 bg-black/60 xl:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setHistoryOpen(false)} />
-          <motion.div ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Chat history" tabIndex={-1} initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 left-0 z-50 w-[min(290px,calc(100vw-2rem))] bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl xl:hidden">
+          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-x-0 bottom-0 top-12 z-40 bg-black/60 xl:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setHistoryOpen(false)} />
+          <motion.div ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Chat history" tabIndex={-1} initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed bottom-0 left-0 top-12 z-50 w-[min(290px,calc(100vw-2rem))] border-r border-nexus-subtle bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl md:left-[var(--nexus-sidebar-width,0px)] xl:hidden">
             <ChatHistoryPanel mobile conversations={conversations} activeId={activeId} onSelect={selectConversation} onNewChat={startNewChat} onClose={() => setHistoryOpen(false)} onRename={renameChat} onDelete={deleteChat} />
           </motion.div>
         </>}
         {modelDrawerOpen && <>
-          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-0 z-40 bg-black/60 xl:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setModelDrawerOpen(false)} />
-          <motion.aside role="dialog" aria-modal="true" aria-label="Model and personalization" initial={{ x: 300 }} animate={{ x: 0 }} exit={{ x: 300 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 right-0 z-50 w-[min(300px,calc(100vw-2rem))] bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl xl:hidden">
+          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-x-0 bottom-0 top-12 z-40 bg-black/60 xl:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setModelDrawerOpen(false)} />
+          <motion.aside role="dialog" aria-modal="true" aria-label="Model and personalization" initial={{ x: 300 }} animate={{ x: 0 }} exit={{ x: 300 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed bottom-0 right-0 top-12 z-50 w-[min(300px,calc(100vw-2rem))] border-l border-nexus-subtle bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl xl:hidden">
             {renderModelPanel('drawer')}
           </motion.aside>
         </>}
-      </AnimatePresence>
+      </AnimatePresence>,
+      // Portal to the app root: the page-transition motion.div ancestor has a
+      // transform, which makes it the containing block for fixed descendants
+      // and pushed the history drawer mostly off-screen. The app root also
+      // carries --nexus-sidebar-width for the drawer offset.
+      typeof document !== 'undefined' ? document.querySelector('.nexus-app') ?? document.body : null)}
     </section>
   )
 }
