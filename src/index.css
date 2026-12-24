@@ -204,6 +204,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   color: #17181c;
   box-shadow: none;
 }
+.nexus-app .nexus-primary-button svg { color: inherit; }
 
 
 /* Professional polish (Phase 9 pulled forward): quiet scrollbars, readable base type */
