@@ -42,6 +42,25 @@ class ChatHistoryTurn(BaseModel):
     action_pending: bool = False
 
 
+class ChatPreferences(BaseModel):
+    """Account-scoped personalization preferences sent with a chat turn."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    response_style: Literal["concise", "balanced", "detailed"] = "balanced"
+    language: Literal["english", "hinglish"] = "english"
+    focus_start_hour: int | None = Field(default=None, ge=0, le=23)
+    focus_end_hour: int | None = Field(default=None, ge=1, le=24)
+
+    @model_validator(mode="after")
+    def validate_focus_window(self) -> "ChatPreferences":
+        if (self.focus_start_hour is None) != (self.focus_end_hour is None):
+            raise ValueError("Focus hours need both a start and an end hour.")
+        if self.focus_start_hour is not None and self.focus_end_hour <= self.focus_start_hour:
+            raise ValueError("Focus end hour must be after the start hour.")
+        return self
+
+
 class ChatRequest(BaseModel):
     """One user turn submitted to the AI chat endpoint."""
 
@@ -53,6 +72,7 @@ class ChatRequest(BaseModel):
     web_search: bool = False
     model_id: str | None = Field(default=None, min_length=1, max_length=300)
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    preferences: ChatPreferences | None = None
 
     @model_validator(mode="after")
     def validate_total_document_context(self) -> "ChatRequest":

@@ -467,36 +467,63 @@ class UserWorkspaceStore:
         return [self._memory(row) for row in rows]
 
     def relevant_memories_for_chat(self, user_id: str | UUID, query: str) -> list[str]:
-        """Return a small, owner-only set of explicitly saved memories relevant to a prompt.
+        """Owner-only memories ranked by relevance + recency within fixed caps.
 
-        Retrieval first bounds the SQLite candidate set for this UUID, then ranks
-        locally. It never loads records belonging to other users or the full table.
+        Score: stemmed term overlap (frequency-capped), exact-phrase bonus,
+        preference-statement bonus, and a recency decay on updated_at. The
+        candidate set stays bounded to this UUID (40 rows, 8 items, 4000
+        characters) exactly as before.
         """
         owner = self._owner(user_id)
         self.initialize()
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT content FROM nexus_personal_memory WHERE owner_user_id = ? "
-                "ORDER BY updated_at DESC, memory_id LIMIT ?",
+                "SELECT content, updated_at FROM nexus_personal_memory "
+                "WHERE owner_user_id = ? ORDER BY updated_at DESC, memory_id LIMIT ?",
                 (owner, self.MAX_CHAT_MEMORY_CANDIDATES),
             ).fetchall()
 
         query_terms = _memory_terms(query)
-        ranked: list[tuple[int, int, str]] = []
+        query_phrase = " ".join(sorted(query_terms))
+        now = datetime.now(timezone.utc)
+        scored: list[tuple[float, int, str]] = []
         for index, row in enumerate(rows):
             content = row["content"]
-            overlap = len(query_terms & _memory_terms(content))
-            if overlap:
-                ranked.append((overlap, -index, content))
+            content_terms = _memory_terms(content)
+            overlap = query_terms & content_terms
+            if not overlap:
+                continue
+            frequency = sum(
+                min(3, len(re.findall(rf"\b{re.escape(term)}\w*\b", content.casefold())))
+                for term in overlap
+            )
+            score = len(overlap) * 3.0 + frequency * 0.5
+            if len(overlap) >= 2 and query_phrase and all(
+                term in content.casefold() for term in overlap
+            ):
+                score += 2.0
+            if _PREFERENCE_MEMORY.search(content):
+                score += 1.0
+            score += _recency_bonus(row["updated_at"], now)
+            # Coverage: matching most of a short query beats one common term.
+            if query_terms:
+                score += 2.0 * len(overlap) / len(query_terms)
+            scored.append((score, -index, content))
 
-        if ranked:
-            ranked.sort(reverse=True)
-            candidates = [content for _, _, content in ranked[:self.MAX_CHAT_MEMORY_ITEMS]]
+        if scored:
+            scored.sort(reverse=True)
+            candidates = [content for _, _, content in scored[:self.MAX_CHAT_MEMORY_ITEMS]]
         elif _is_personal_guidance_request(query):
-            # A bounded recent-memory fallback helps broad personal requests such
-            # as “what should I practise?” when their wording does not repeat a
-            # saved topic literally.
-            candidates = [row["content"] for row in rows[:3]]
+            # Broad personal requests: recent preference-like memories first.
+            fallback = sorted(
+                rows,
+                key=lambda row: (
+                    bool(_PREFERENCE_MEMORY.search(row["content"])),
+                    _recency_bonus(row["updated_at"], now),
+                ),
+                reverse=True,
+            )
+            candidates = [row["content"] for row in fallback[:3]]
         else:
             return []
 
@@ -606,11 +633,39 @@ _MEMORY_STOP_WORDS = {
 }
 
 
+def _stem(token: str) -> str:
+    for suffix in ("ing", "edly", "ed", "es", "s"):
+        if len(token) > len(suffix) + 3 and token.endswith(suffix):
+            return token[: -len(suffix)]
+    return token
+
+
 def _memory_terms(value: str) -> set[str]:
     return {
-        token.casefold() for token in re.findall(r"[\w+#.-]+", value, flags=re.UNICODE)
+        _stem(token.casefold())
+        for token in re.findall(r"[\w+#.-]+", value, flags=re.UNICODE)
         if len(token) > 1 and token.casefold() not in _MEMORY_STOP_WORDS
     }
+
+
+_PREFERENCE_MEMORY = re.compile(
+    r"\b(?:prefer|like|love|enjoy|usually|favourite|favorite|pasand|roz|daily)\b",
+    re.IGNORECASE,
+)
+
+
+def _recency_bonus(updated_at: str | None, now: datetime) -> float:
+    """Up to +2 for a memory updated today, decaying to 0 over ~60 days."""
+    if not updated_at:
+        return 0.0
+    try:
+        parsed = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    age_days = max(0.0, (now - parsed).total_seconds() / 86400)
+    return max(0.0, 2.0 - age_days / 30.0)
 
 
 def _is_personal_guidance_request(query: str) -> bool:

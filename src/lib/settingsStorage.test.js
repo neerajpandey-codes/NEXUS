@@ -78,3 +78,20 @@ test('reminder preferences persist per account and invalid lead times normalize'
   assert.deepEqual(readSettingsPreferences(USER_B, storage).reminders, { enabled: true, leadMinutes: 60 })
   assert.deepEqual(readSettingsPreferences(null, storage).reminders, { enabled: true, leadMinutes: 60 })
 })
+
+test('personalization preferences persist per account and invalid values fall back', () => {
+  const storage = memoryStorage()
+  writeSettingsPreferences(USER_A, {
+    personalization: { responseStyle: 'concise', language: 'hinglish', focusStartHour: 6, focusEndHour: 9 },
+  }, storage)
+  const saved = readSettingsPreferences(USER_A, storage).personalization
+  assert.deepEqual(saved, { responseStyle: 'concise', language: 'hinglish', focusStartHour: 6, focusEndHour: 9 })
+  assert.equal(readSettingsPreferences(USER_B, storage).personalization.language, 'english')
+  writeSettingsPreferences(USER_B, {
+    personalization: { responseStyle: 'loud', language: 'klingon', focusStartHour: 99, focusEndHour: 3 },
+  }, storage)
+  const fallback = readSettingsPreferences(USER_B, storage).personalization
+  assert.equal(fallback.responseStyle, 'balanced')
+  assert.equal(fallback.language, 'english')
+  assert.ok(fallback.focusEndHour > fallback.focusStartHour)
+})

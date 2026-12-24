@@ -162,7 +162,7 @@ def build_task_status_proposal(
     )
 
 
-def build_memory_proposal(content: str) -> tuple[str, ActionProposalResponse]:
+def build_memory_proposal(content: str, *, suggested: bool = False) -> tuple[str, ActionProposalResponse]:
     proposal = ActionProposalResponse(
         kind="memory_save",
         summary="Save to Personal Memory",
@@ -170,8 +170,11 @@ def build_memory_proposal(content: str) -> tuple[str, ActionProposalResponse]:
         memory_content=content,
     )
     return (
-        "I can save this to your Personal Memory. Review it and confirm — "
-        "nothing is saved until you do.",
+        ("That sounds like a preference worth remembering. I can save it to your "
+         "Personal Memory — review it and confirm, or cancel and nothing is saved."
+         if suggested else
+         "I can save this to your Personal Memory. Review it and confirm — "
+         "nothing is saved until you do."),
         proposal,
     )
 

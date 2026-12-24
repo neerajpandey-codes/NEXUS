@@ -1,9 +1,12 @@
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { BrainCircuit, FileText, ListTodo, WandSparkles } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext.js'
 import PromptInput from './PromptInput.jsx'
 import DashboardOverview from './DashboardOverview.jsx'
 import TaskAgenda from './TaskAgenda.jsx'
+import { fetchUserTasks } from '../../lib/api.js'
+import { readSettingsPreferences } from '../../lib/settingsStorage.js'
 
 const quickActions = [
   { label: 'My Tasks', icon: ListTodo },
@@ -19,9 +22,43 @@ function greetingFor(date) {
   return 'Good evening'
 }
 
+function nextOpenTask(tasks, now) {
+  const open = (tasks ?? []).filter((task) => task.status !== 'completed')
+  const dated = open.filter((task) => task.dueAt).sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))
+  const overdue = dated.filter((task) => new Date(task.dueAt) < now)
+  return overdue[0] ?? dated[0] ?? open[0] ?? null
+}
+
 export default function DashboardHero({ onNavigate, onPromptLaunch }) {
   const auth = useAuth()
+  const preferences = readSettingsPreferences(auth.isAuthenticated ? auth.userId : null)
+  const [nextTask, setNextTask] = useState(null)
   const now = new Date()
+  const metadata = auth.user?.user_metadata ?? {}
+  const fullName = typeof metadata.full_name === 'string' && metadata.full_name.trim()
+    ? metadata.full_name.trim()
+    : typeof metadata.name === 'string' && metadata.name.trim() ? metadata.name.trim() : ''
+  const firstName = fullName.split(/\s+/)[0] ?? ''
+  const personalization = preferences.personalization ?? {}
+  const inFocusHours = Number.isInteger(personalization.focusStartHour)
+    && now.getHours() >= personalization.focusStartHour
+    && now.getHours() < personalization.focusEndHour
+  const tip = personalization.language === 'hinglish'
+    ? (inFocusHours
+      ? 'Ye tumhare focus hours hain — pehla task abhi nipta lo, main plan bana deta hu.'
+      : 'Focus hours ke bahar ho; kal ka plan abhi bana lo, subah seedha shuru karna.')
+    : (inFocusHours
+      ? 'You are in your preferred focus hours — a good time to clear the next task.'
+      : 'Outside your focus hours — plan tomorrow now so you can start straight away.')
+
+  useEffect(() => {
+    if (auth.isLoading || !auth.isAuthenticated) { setNextTask(null); return undefined }
+    const controller = new AbortController()
+    fetchUserTasks({ signal: controller.signal })
+      .then((tasks) => { if (!controller.signal.aborted) setNextTask(nextOpenTask(tasks, new Date())) })
+      .catch(() => { if (!controller.signal.aborted) setNextTask(null) })
+    return () => controller.abort()
+  }, [auth.isLoading, auth.isAuthenticated, auth.userId])
   const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
   const submitPrompt = (prompt) => {
@@ -45,11 +82,19 @@ export default function DashboardHero({ onNavigate, onPromptLaunch }) {
             </span>
           </div>
           <h2 className="mt-3 text-[28px] font-semibold leading-tight tracking-tight text-white sm:text-[34px]">
-            {greetingFor(now)}. What should we get done?
+            {greetingFor(now)}{firstName ? `, ${firstName}` : ''}. What should we get done?
           </h2>
           <p className="mt-2 max-w-2xl text-[15px] leading-6 text-nexus-muted">
             Ask a question, plan your day, or hand NEXUS a task — it will show a preview and wait for your confirmation before changing anything.
           </p>
+          {auth.isAuthenticated && (
+            <p className="mt-3 max-w-2xl text-[13px] leading-5 text-slate-400">
+              {nextTask
+                ? <>Next up: <span className="font-medium text-slate-200">{nextTask.title}</span>{nextTask.dueAt ? ` — ${new Date(nextTask.dueAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}. </>
+                : 'No open tasks right now. '}
+              {tip}
+            </p>
+          )}
         </motion.div>
 
         <div className="mt-6 max-w-3xl">

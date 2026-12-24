@@ -399,6 +399,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
         webSearch: webSearchEnabled,
         modelId: activeModelId,
         timezone: browserTimeZone(),
+        preferences: preferences.personalization,
         signal: controller.signal,
       })
       if (requestControllerRef.current !== controller || controller.signal.aborted) return

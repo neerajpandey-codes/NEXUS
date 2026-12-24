@@ -5,6 +5,12 @@ export const SETTINGS_STORAGE_PREFIX = 'nexus-ui-preferences'
 const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const appearances = new Set(['midnight', 'aurora', 'dusk'])
 const languages = new Set(['English (US)', 'English (UK)', 'Hindi', '日本語'])
+const responseStyles = new Set(['concise', 'balanced', 'detailed'])
+const chatLanguages = new Set(['english', 'hinglish'])
+
+function normalizeFocusHour(value, fallback, min, max) {
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback
+}
 
 export function getSettingsStorageKey(userId) {
   if (typeof userId === 'string' && USER_ID_PATTERN.test(userId)) {
@@ -40,6 +46,18 @@ export function normalizeSettingsPreferences(saved) {
         ? saved.general.chatModelId
         : settingsDefaults.general.chatModelId,
     },
+    personalization: (() => {
+      const start = normalizeFocusHour(saved.personalization?.focusStartHour, settingsDefaults.personalization.focusStartHour, 0, 23)
+      const end = normalizeFocusHour(saved.personalization?.focusEndHour, settingsDefaults.personalization.focusEndHour, 1, 24)
+      return {
+        responseStyle: responseStyles.has(saved.personalization?.responseStyle)
+          ? saved.personalization.responseStyle : settingsDefaults.personalization.responseStyle,
+        language: chatLanguages.has(saved.personalization?.language)
+          ? saved.personalization.language : settingsDefaults.personalization.language,
+        focusStartHour: start,
+        focusEndHour: end > start ? end : settingsDefaults.personalization.focusEndHour,
+      }
+    })(),
   }
 }
 

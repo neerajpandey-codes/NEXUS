@@ -15,4 +15,5 @@ export const settingsDefaults = {
   reminders: { enabled: true, leadMinutes: 60 },
   voice: { inputEnabled: true, outputEnabled: true },
   general: { compact: false, enterToSend: true, language: 'English (US)', chatModelId: null },
+  personalization: { responseStyle: 'balanced', language: 'english', focusStartHour: 7, focusEndHour: 10 },
 }

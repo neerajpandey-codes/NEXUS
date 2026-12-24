@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, Check, LoaderCircle, Mic, MonitorCog, Palette, RotateCcw, Settings2, UserRound, ShieldCheck } from 'lucide-react'
+import { Bell, Check, LoaderCircle, Mic, MonitorCog, Palette, RotateCcw, Settings2, Sparkles, UserRound, ShieldCheck } from 'lucide-react'
 import GlassCard from '../components/ui/GlassCard.jsx'
 import SettingsSection from '../components/settings/SettingsSection.jsx'
 import SettingsToggle from '../components/settings/SettingsToggle.jsx'
@@ -70,6 +70,11 @@ export default function SettingsPage({ onNavigate }) {
   const updateVoice = (field, value) => setPreferences((current) => ({
     ...current,
     voice: { ...current.voice, [field]: value },
+  }))
+
+  const updatePersonalization = (field, value) => setPreferences((current) => ({
+    ...current,
+    personalization: { ...current.personalization, [field]: value },
   }))
 
   const [notificationPermission, setNotificationPermission] = useState(
@@ -205,6 +210,37 @@ export default function SettingsPage({ onNavigate }) {
         <SettingsSection icon={Mic} title="Voice assistant" description="Speak to NEXUS and listen to responses (browser speech, Chrome/Edge)" delay={0.15}>
           <SettingsToggle title="Voice input" description="Show the microphone button in AI Assistant. Push to talk only; the transcript is editable before sending." checked={preferences.voice.inputEnabled} onChange={(value) => updateVoice('inputEnabled', value)} />
           <SettingsToggle title="Voice output" description="Show a Listen button on AI responses. Responses are never spoken automatically." checked={preferences.voice.outputEnabled} onChange={(value) => updateVoice('outputEnabled', value)} />
+        </SettingsSection>
+
+
+        <SettingsSection icon={Sparkles} title="Personalization" description="How NEXUS answers and plans around your day" delay={0.16}>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <span><span className="block text-[11px] font-medium text-slate-300">Response style</span><span className="mt-1 block text-[9px] text-slate-600">How detailed AI answers should be.</span></span>
+            <select aria-label="Response style" value={preferences.personalization.responseStyle} onChange={(event) => updatePersonalization('responseStyle', event.target.value)} className="h-11 rounded-lg border border-nexus-subtle bg-black/15 px-3 text-[10px] text-slate-200 outline-none focus:border-nexus-cyan/30">
+              <option value="concise">Concise</option>
+              <option value="balanced">Balanced</option>
+              <option value="detailed">Detailed</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nexus-subtle py-4">
+            <span><span className="block text-[11px] font-medium text-slate-300">Chat language</span><span className="mt-1 block text-[9px] text-slate-600">Language NEXUS replies in.</span></span>
+            <select aria-label="Chat language" value={preferences.personalization.language} onChange={(event) => updatePersonalization('language', event.target.value)} className="h-11 rounded-lg border border-nexus-subtle bg-black/15 px-3 text-[10px] text-slate-200 outline-none focus:border-nexus-cyan/30">
+              <option value="english">English</option>
+              <option value="hinglish">Hinglish (Roman Hindi + English)</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nexus-subtle py-4">
+            <span><span className="block text-[11px] font-medium text-slate-300">Preferred focus hours</span><span className="mt-1 block max-w-md text-[9px] leading-4 text-slate-600">Your usual study/work window. NEXUS prefers scheduling suggestions inside it.</span></span>
+            <span className="flex items-center gap-2">
+              <select aria-label="Focus start hour" value={preferences.personalization.focusStartHour} onChange={(event) => updatePersonalization('focusStartHour', Number(event.target.value))} className="h-11 rounded-lg border border-nexus-subtle bg-black/15 px-3 text-[10px] text-slate-200 outline-none focus:border-nexus-cyan/30">
+                {Array.from({ length: 24 }, (_, hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}
+              </select>
+              <span className="text-[10px] text-slate-500">to</span>
+              <select aria-label="Focus end hour" value={preferences.personalization.focusEndHour} onChange={(event) => updatePersonalization('focusEndHour', Number(event.target.value))} className="h-11 rounded-lg border border-nexus-subtle bg-black/15 px-3 text-[10px] text-slate-200 outline-none focus:border-nexus-cyan/30">
+                {Array.from({ length: 24 }, (_, index) => index + 1).map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}
+              </select>
+            </span>
+          </div>
         </SettingsSection>
 
         <SettingsSection icon={Settings2} title="General" description="Fine tune how the workspace behaves" delay={0.18}>

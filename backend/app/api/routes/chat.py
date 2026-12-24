@@ -71,6 +71,12 @@ from app.services.action_engine import (
     task_status_target,
 )
 from app.services.image_providers.ovhcloud import OVHcloudSDXLProvider
+from app.services.personalization import (
+    build_next_task_response,
+    durable_preference_content,
+    is_next_task_request,
+    preference_instruction,
+)
 from app.services.tavily_search import (
     TavilyNoResultsError,
     TavilySearchError,
@@ -319,8 +325,13 @@ def post_chat(
             action_proposal: ActionProposalResponse | None = None
             action_pending = False
 
+            personalization_instruction = preference_instruction(request.preferences)
+
             def call_chat(*, timeout: int, additional_instruction: str | None = None,
                           response_validator=None) -> str:
+                merged_instruction = "\n\n".join(
+                    part for part in (additional_instruction, personalization_instruction) if part
+                ) or None
                 return generate_chat_reply(
                     request.message,
                     model_selection_id=selected_model.selection_id,
@@ -329,7 +340,7 @@ def post_chat(
                     **({"web_context": web_context} if web_context is not None else {}),
                     configuration=settings,
                     timeout_seconds=timeout,
-                    **({"additional_system_instruction": additional_instruction} if additional_instruction else {}),
+                    **({"additional_system_instruction": merged_instruction} if merged_instruction else {}),
                     **({"personal_memory": personal_memory} if personal_memory else {}),
                     **({"response_validator": response_validator} if response_validator else {}),
                 )
@@ -337,7 +348,30 @@ def post_chat(
             pending_delete_request = pending_task_delete_request(request.history)
             is_delete_follow_up = pending_delete_request is not None
             agenda_scope = task_agenda_scope(request.message)
-            if agenda_scope is not None and not is_delete_follow_up and pending_task_edit_request(request.history) is None:
+            if is_next_task_request(request.message) and not is_delete_follow_up \
+                    and pending_task_edit_request(request.history) is None:
+                next_timezone = request.timezone or "UTC"
+                try:
+                    next_now = datetime.now(resolve_user_timezone(next_timezone))
+                    next_tasks = workspace_store.list_tasks(current_user.user_id)
+                except TaskAssistantParseError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail={
+                            "code": "invalid_task_timezone",
+                            "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
+                        },
+                    ) from None
+                except (OSError, sqlite3.Error):
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Your task list is temporarily unavailable. Please try again.",
+                    ) from None
+                response_text = build_next_task_response(
+                    next_tasks, timezone_name=next_timezone, now=next_now,
+                    preferences=request.preferences,
+                )
+            elif agenda_scope is not None and not is_delete_follow_up and pending_task_edit_request(request.history) is None:
                 agenda_timezone = request.timezone or "UTC"
                 try:
                     agenda_now = datetime.now(resolve_user_timezone(agenda_timezone))
@@ -363,6 +397,7 @@ def post_chat(
                 task_status_target(request.message) is not None
                 or pending_action_request(request.history) is not None
                 or memory_save_content(request.message) is not None
+                or durable_preference_content(request.message) is not None
                 or is_task_plan_candidate(request.message)
             ):
                 # Phase 6 Action Engine: proposals only, never execution here.
@@ -371,6 +406,7 @@ def post_chat(
                     task_status_target(pending_action) if pending_action else None
                 )
                 memory_content = memory_save_content(request.message)
+                suggested_memory = None if memory_content else durable_preference_content(request.message)
                 if status_target is not None:
                     try:
                         existing_tasks = workspace_store.list_tasks(current_user.user_id)
@@ -391,6 +427,10 @@ def post_chat(
                         action_pending = True
                 elif memory_content is not None:
                     response_text, action_proposal = build_memory_proposal(memory_content)
+                elif suggested_memory is not None:
+                    response_text, action_proposal = build_memory_proposal(
+                        suggested_memory, suggested=True
+                    )
                 else:
                     plan_timezone = request.timezone or "UTC"
                     try:

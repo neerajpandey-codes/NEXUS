@@ -771,7 +771,7 @@ export class GuestChatQuotaError extends Error {
 
 export async function sendChatMessage(
   message,
-  { history = [], documentContext = [], webSearch = false, modelId = null, timezone = null, signal, timeoutMs = 70_000 } = {},
+  { history = [], documentContext = [], webSearch = false, modelId = null, timezone = null, preferences = null, signal, timeoutMs = 70_000 } = {},
 ) {
   assertApiConfigured()
   const controller = new AbortController()
@@ -800,6 +800,12 @@ export async function sendChatMessage(
           web_search: webSearch,
           ...(typeof modelId === 'string' && modelId.trim() ? { model_id: modelId.trim() } : {}),
           ...(typeof timezone === 'string' && timezone.trim() ? { timezone: timezone.trim() } : {}),
+          ...(preferences && typeof preferences === 'object' ? { preferences: {
+            response_style: preferences.responseStyle,
+            language: preferences.language,
+            focus_start_hour: preferences.focusStartHour,
+            focus_end_hour: preferences.focusEndHour,
+          } } : {}),
         }),
         signal: controller.signal,
       })
