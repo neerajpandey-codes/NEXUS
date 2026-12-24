@@ -22,7 +22,7 @@ from app.services.chat_model_registry import (
     is_openrouter_free_model,
     resolve_chat_model,
 )
-from app.services.chat_completion import generate_chat_reply
+from app.services.chat_completion import allocate_attempt_budgets, generate_chat_reply
 from app.services.chat_providers import openai_compatible
 from app.services.chat_providers.base import ChatProviderError, ChatProviderTimeoutError
 from app.services.guest_chat_quota import GuestChatQuotaStore
@@ -829,6 +829,43 @@ def test_fallback_attempt_timeouts_share_one_total_budget(monkeypatch):
     allocated = [item[2]["timeout_seconds"] for item in calls]
     assert len(allocated) == 3
     assert sum(allocated) <= 12
+
+
+def test_attempt_budget_allocation_favours_selected_provider():
+    # Live 2026-12-24: even split starved selected Gemini (~20s of 60s).
+    assert allocate_attempt_budgets(60, 1) == [60]
+    assert allocate_attempt_budgets(60, 2) == [42, 18]
+    assert allocate_attempt_budgets(60, 3) == [36, 12, 12]
+    assert allocate_attempt_budgets(90, 2) == [63, 27]
+    assert allocate_attempt_budgets(12, 3) == [6, 3, 3]
+    for total in (5, 12, 30, 60, 90):
+        for count in (1, 2, 3, 4):
+            slices = allocate_attempt_budgets(total, count)
+            assert len(slices) == count
+            assert sum(slices) <= total
+            assert slices[0] >= max(slices[1:], default=0)
+
+
+def test_selected_provider_gets_majority_slice_before_fallback(monkeypatch):
+    config = _fallback_settings()
+    calls = []
+    behavior = {
+        "google_gemini": ChatProviderTimeoutError(),
+        "groq": "fallback answer",
+        "openrouter": "unused",
+    }
+    monkeypatch.setattr(
+        "app.services.chat_completion._create_provider",
+        lambda model, _configuration, *, gemini_generator: ScriptedProvider(model.provider_id, behavior, calls),
+    )
+    answer = generate_chat_reply(
+        "question", model_selection_id=None, history=[], document_context=[],
+        configuration=config, timeout_seconds=60,
+    )
+    assert answer == "fallback answer"
+    allocated = [item[2]["timeout_seconds"] for item in calls]
+    assert allocated[0] == 36  # selected majority, not the old even 20s
+    assert allocated[1] >= 12  # minimum viable fallback slice
 
 
 def test_openrouter_retry_waits_retry_after_and_reuses_only_selected_provider(monkeypatch):

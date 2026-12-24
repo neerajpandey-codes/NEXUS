@@ -29,6 +29,41 @@ from app.services.tavily_search import TavilySearchResult
 logger = logging.getLogger(__name__)
 OPENROUTER_RATE_LIMIT_MIN_RETRY_BUDGET_SECONDS = 5
 OPENROUTER_RATE_LIMIT_DEADLINE_MARGIN_SECONDS = 1
+# Timeout budget allocation (live 2026-12-24: fresh Gemini key still timed
+# out because the 60s total was split evenly across candidates, giving the
+# selected thinking model only ~20-30s). The selected provider now gets the
+# majority of the budget; each fallback keeps a minimum viable slice.
+SELECTED_PROVIDER_BUDGET_SHARE = 0.7
+MINIMUM_FALLBACK_BUDGET_SECONDS = 12
+# Default end-to-end chat budget when the caller does not set one. Providers
+# configured with a shorter timeout (OpenRouter/Groq default 30s) still get
+# a viable selected slice plus fallback room inside this bound.
+DEFAULT_TOTAL_BUDGET_SECONDS = 60
+MAX_TOTAL_BUDGET_SECONDS = 90
+
+
+def allocate_attempt_budgets(total_budget: int, candidate_count: int) -> list[int]:
+    """Split ``total_budget`` favouring the selected (first) provider.
+
+    Selected gets ~70%; fallbacks share the rest, each at least
+    ``MINIMUM_FALLBACK_BUDGET_SECONDS`` when the total allows (the selected
+    slice shrinks to fund that reserve, but never below half the total).
+    Slices always sum to at most ``total_budget``.
+    """
+    total_budget = max(1, int(total_budget))
+    if candidate_count <= 1:
+        return [total_budget]
+    fallback_count = candidate_count - 1
+    selected = round(total_budget * SELECTED_PROVIDER_BUDGET_SHARE)
+    reserve = MINIMUM_FALLBACK_BUDGET_SECONDS * fallback_count
+    if total_budget - selected < reserve:
+        selected = max(total_budget // 2, total_budget - reserve)
+    selected = max(selected, -(-total_budget // candidate_count))
+    selected = max(1, min(selected, total_budget - fallback_count))
+    remaining = total_budget - selected
+    base, extra = divmod(remaining, fallback_count)
+    fallbacks = [base + (1 if i < extra else 0) for i in range(fallback_count)]
+    return [selected, *fallbacks]
 
 
 def _create_provider(model, configuration: Settings, *, gemini_generator):
@@ -121,15 +156,18 @@ def generate_chat_reply(
     """
     model = resolve_chat_model(model_selection_id, configuration)
     candidates = fallback_models(model, configuration)
-    total_budget = max(1, timeout_seconds or provider_timeout_seconds(model.provider_id, configuration))
+    if timeout_seconds:
+        total_budget = max(1, timeout_seconds)
+    else:
+        total_budget = min(
+            MAX_TOTAL_BUDGET_SECONDS,
+            max(DEFAULT_TOTAL_BUDGET_SECONDS,
+                provider_timeout_seconds(model.provider_id, configuration)),
+        )
     minimum_attempt_budget = 1
-    # Reserve fixed, non-overlapping time slices for the planned chain. If a
-    # provider fails quickly, do not hand its unused slice to later providers;
-    # this keeps retries inside the original end-to-end request budget.
-    # Keep provider calls inside fixed non-overlapping slices of the request budget.
     max_candidates = max(1, total_budget // minimum_attempt_budget)
     candidates = candidates[:max_candidates]
-    per_attempt_budget = max(minimum_attempt_budget, total_budget // len(candidates))
+    allocations = allocate_attempt_budgets(total_budget, len(candidates))
     deadline = time.monotonic() + total_budget
     request_id = uuid.uuid4().hex[:12]
     last_retryable_error: Exception | None = None
@@ -138,10 +176,12 @@ def generate_chat_reply(
         remaining = deadline - time.monotonic()
         if remaining < minimum_attempt_budget:
             raise ChatProviderTimeoutError from last_retryable_error
-        attempt_budget = min(
-            max(minimum_attempt_budget, provider_timeout_seconds(candidate.provider_id, configuration)),
-            per_attempt_budget,
-            int(remaining),
+        # Fixed non-overlapping slices: allocated timeouts always sum to at
+        # most the total budget, and the selected provider's majority slice
+        # still leaves every fallback its minimum viable reserve.
+        attempt_budget = max(
+            minimum_attempt_budget,
+            min(allocations[index], int(remaining) if remaining >= 1 else 1),
         )
         if attempt_budget < minimum_attempt_budget:
             raise ChatProviderTimeoutError from last_retryable_error
