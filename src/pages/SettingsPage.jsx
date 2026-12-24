@@ -11,9 +11,9 @@ import { fetchOwnerProfile, saveOwnerProfile } from '../lib/api.js'
 import { REMINDER_LEAD_OPTIONS } from '../lib/taskReminders.js'
 
 const appearanceOptions = [
-  { id: 'midnight', label: 'Midnight', description: 'Deep space black with cyan', swatches: ['#07080D', '#00D9FF', '#8B5CF6'] },
-  { id: 'aurora', label: 'Aurora', description: 'Cool charcoal with cyan', swatches: ['#070C0F', '#00D9FF', '#8B5CF6'] },
-  { id: 'dusk', label: 'Dusk', description: 'Warm black with violet', swatches: ['#0C090F', '#8B5CF6', '#00D9FF'] },
+  { id: 'midnight', label: 'Midnight', description: 'Neutral black, muted sage accent', swatches: ['#07080D', '#8AAC98', '#9EA3AE'] },
+  { id: 'aurora', label: 'Aurora', description: 'Cool charcoal, muted sage accent', swatches: ['#070C0F', '#8AAC98', '#9EA3AE'] },
+  { id: 'dusk', label: 'Dusk', description: 'Warm neutral black', swatches: ['#0C090F', '#9EA3AE', '#8AAC98'] },
 ]
 
 export default function SettingsPage({ onNavigate }) {

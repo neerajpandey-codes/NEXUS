@@ -27,7 +27,7 @@ const DONE_LABEL = {
 
 export default function ActionProposalCard({ proposal, status = 'pending', error = '', onConfirm, onCancel }) {
   const saving = status === 'saving'
-  return <section aria-label={KIND_LABEL[proposal.kind]} className="mt-3 w-full rounded-2xl border border-nexus-border bg-nexus-elevated/60 p-3 sm:p-4">
+  return <section aria-label={KIND_LABEL[proposal.kind]} className="mt-3 w-full rounded-2xl border border-nexus-border border-l-4 border-l-nexus-cyan bg-nexus-elevated shadow-[0_8px_28px_rgba(0,0,0,0.35)] p-3 sm:p-4">
     <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-nexus-cyan">{KIND_LABEL[proposal.kind]} · review before confirming</p>
     <p className="mt-2 text-sm font-medium text-slate-100">{proposal.summary}</p>
 

@@ -23,7 +23,7 @@ function CodeBlock({ block, codeActions, blockKey }) {
       setCopyState('Copy unavailable')
     }
   }
-  const tokenClasses = { keyword: 'text-violet-300', string: 'text-emerald-200', number: 'text-amber-200', comment: 'text-slate-500 italic', identifier: 'text-slate-200', plain: '' }
+  const tokenClasses = { keyword: 'text-slate-300', string: 'text-emerald-200', number: 'text-amber-200', comment: 'text-slate-500 italic', identifier: 'text-slate-200', plain: '' }
   return <div className="overflow-hidden rounded-lg border border-nexus-subtle bg-black/25">
     {codeActions && <div className="flex items-center justify-between border-b border-nexus-subtle px-3 py-2 text-[10px] text-slate-500"><span>{block.language || 'code'}</span><button type="button" aria-label="Copy code" className="rounded px-2 py-1 text-cyan-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60" onClick={copy}>{copyState}</button></div>}
     <pre className="overflow-x-auto p-3 font-mono text-[0.9em] leading-5 text-slate-200"><code>{codeActions ? tokenizeCode(block.value, block.language).map((token, tokenIndex) => <span key={`${blockKey}-token-${tokenIndex}`} className={tokenClasses[token.type]}>{token.value}</span>) : block.value}</code></pre>

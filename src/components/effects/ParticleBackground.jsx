@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 
-const COLORS = ['#22D3EE', '#8B5CF6', '#6366F1']
+const COLORS = ['#8AAC98', '#9EA3AE', '#7C828A']
 
 function createParticles(count) {
   return Array.from({ length: count }, (_, index) => ({

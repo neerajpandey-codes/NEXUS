@@ -18,7 +18,7 @@ export default function GuestChatQuotaGate({ limit = 10, onNavigate }) {
       <button
         type="button"
         onClick={() => onNavigate?.('Account')}
-        className="mx-auto mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-slate-200 to-slate-200 px-4 text-xs font-medium text-white shadow-[0_6px_22px_rgba(99,102,241,.22)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan"
+        className="mx-auto mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-slate-200 to-slate-200 px-4 text-xs font-medium text-white  transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan"
       >
         <UserRoundPlus size={15} aria-hidden="true" />
         Sign in or create an account

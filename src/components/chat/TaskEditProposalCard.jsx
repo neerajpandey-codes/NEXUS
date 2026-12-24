@@ -30,8 +30,8 @@ export default function TaskEditProposalCard({ proposal, status = 'pending', err
   const dueChanged = Object.hasOwn(proposal.updates, 'dueAt')
   const nextDue = dueChanged ? proposal.updates.dueAt : current.dueAt
   const nextTimezone = proposal.updates.timezone ?? current.timezone
-  return <section aria-label="Proposed task edit" className="mt-3 w-full rounded-2xl border border-nexus-purple/25 bg-nexus-purple/[0.045] p-3 sm:p-4">
-    <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-violet-200">Task edit proposal · review before saving</p>
+  return <section aria-label="Proposed task edit" className="mt-3 w-full rounded-2xl border border-nexus-border border-l-4 border-l-nexus-cyan bg-nexus-elevated shadow-[0_8px_28px_rgba(0,0,0,0.35)] p-3 sm:p-4">
+    <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-nexus-cyan">Task edit proposal · review before saving</p>
     <dl className="mt-2">
       {Object.hasOwn(proposal.updates, 'title') && <Change label="Title" current={current.title} proposed={proposal.updates.title} />}
       {Object.hasOwn(proposal.updates, 'description') && <Change label="Notes" current={current.description || 'No notes'} proposed={proposal.updates.description || 'No notes'} />}

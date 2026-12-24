@@ -9,7 +9,7 @@ test('app text fields are scoped to the NEXUS theme with dark surfaces and visib
   assert.match(styles, /--nexus-background:\s*12 13 15/)
   assert.match(styles, /--nexus-panel:\s*20 21 25/)
   assert.match(styles, /--nexus-border:\s*44 47 54/)
-  assert.match(styles, /--nexus-cyan:\s*125 170 200/)
+  assert.match(styles, /--nexus-cyan:\s*138 172 152/)
 })
 
 test('native option lists and WebKit autofill keep readable dark colors', () => {

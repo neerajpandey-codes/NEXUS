@@ -192,7 +192,7 @@ export default function PresentationGeneratorPage({ onNavigate }) {
       </label> : <div className="mt-5 rounded-xl border border-dashed border-nexus-border p-4">
         <label htmlFor="presentation-pdf" className="flex cursor-pointer flex-col items-center gap-2 rounded-lg px-4 py-6 text-center focus-within:outline-none focus-within:ring-2 focus-within:ring-nexus-cyan/60"><Upload size={22} className="text-nexus-cyan" aria-hidden="true" /><span className="text-sm text-slate-200">{file?.name || 'Choose a PDF to extract'}</span><span className="text-xs text-slate-500">PDF files up to 10 MB. Existing text extraction and OCR will be used.</span></label>
         <input id="presentation-pdf" className="sr-only" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => { setFile(event.target.files?.[0] || null); setError('') }} />
-        {phase === 'extracting' && <div className="mt-2" role="status"><p className="text-xs text-slate-400">Extracting PDF text… {uploadProgress}%</p><progress className="mt-2 h-2 w-full accent-cyan-400" max="100" value={uploadProgress} aria-label="PDF upload progress" /></div>}
+        {phase === 'extracting' && <div className="mt-2" role="status"><p className="text-xs text-slate-400">Extracting PDF text… {uploadProgress}%</p><progress className="mt-2 h-2 w-full accent-emerald-400" max="100" value={uploadProgress} aria-label="PDF upload progress" /></div>}
       </div>}
 
       <label className="mt-5 block max-w-xs space-y-2 text-xs font-medium text-slate-300">Number of slides

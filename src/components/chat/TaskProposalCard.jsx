@@ -15,7 +15,7 @@ function dueLabel(proposal) {
 
 export default function TaskProposalCard({ proposal, status = 'pending', error = '', onConfirm, onCancel }) {
   const saving = status === 'saving'
-  return <section aria-label="Proposed task" className="mt-3 w-full rounded-2xl border border-nexus-cyan/20 bg-nexus-cyan/[0.035] p-3 sm:p-4">
+  return <section aria-label="Proposed task" className="mt-3 w-full rounded-2xl border border-nexus-border border-l-4 border-l-nexus-cyan bg-nexus-elevated shadow-[0_8px_28px_rgba(0,0,0,0.35)] p-3 sm:p-4">
     <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-nexus-cyan">Task proposal · review before saving</p>
     <h3 className="mt-2 break-words text-sm font-semibold text-slate-100">{proposal.title}</h3>
     {proposal.description && <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-400">{proposal.description}</p>}

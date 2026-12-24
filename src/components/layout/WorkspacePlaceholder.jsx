@@ -7,7 +7,7 @@ export default function WorkspacePlaceholder({ page }) {
       <div className="mb-7 flex items-center gap-2 rounded-full border border-nexus-cyan/15 bg-nexus-cyan/[0.045] px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-nexus-cyan/80">
         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Foundation online
       </div>
-      <div className="relative mb-7 grid h-24 w-24 place-items-center rounded-[28px] border border-nexus-border bg-white/[0.035] text-nexus-cyan shadow-[0_0_70px_rgba(99,102,241,0.13)]">
+      <div className="relative mb-7 grid h-24 w-24 place-items-center rounded-[28px] border border-nexus-border bg-white/[0.035] text-nexus-cyan ">
         <div className="absolute inset-2 rounded-[22px] border border-nexus-purple/15" />
         <Command size={35} strokeWidth={1.3} />
         <Sparkles size={14} className="absolute -right-1 -top-1 text-nexus-purple" />

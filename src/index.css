@@ -21,9 +21,9 @@
   --nexus-border: 44 47 54;
   --nexus-border-subtle: 35 37 43;
   --nexus-input: 24 25 30;
-  --nexus-purple: 148 140 178;
-  --nexus-cyan: 125 170 200;
-  --nexus-glow: 110 125 150;
+  --nexus-purple: 158 163 174;
+  --nexus-cyan: 138 172 152;
+  --nexus-glow: 120 128 138;
   --nexus-text: 236 237 240;
   --nexus-secondary-text: 161 165 175;
   --nexus-muted: 125 130 140;
@@ -47,9 +47,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   --nexus-border: 44 47 54;
   --nexus-border-subtle: 35 37 43;
   --nexus-input: 24 25 30;
-  --nexus-purple: 148 140 178;
-  --nexus-cyan: 125 170 200;
-  --nexus-glow: 110 125 150;
+  --nexus-purple: 158 163 174;
+  --nexus-cyan: 138 172 152;
+  --nexus-glow: 120 128 138;
   --nexus-text: 236 237 240;
   --nexus-secondary-text: 161 165 175;
   --nexus-muted: 125 130 140;
@@ -135,85 +135,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   color: rgb(var(--nexus-text));
 }
 
-.space-scene {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 54% 43%, rgb(var(--nexus-cyan) / 0.035), transparent 34%),
-    radial-gradient(ellipse at 75% 55%, rgb(var(--nexus-glow) / 0.045), transparent 48%),
-    radial-gradient(ellipse at 12% 18%, rgb(var(--nexus-purple) / 0.025), transparent 30%),
-    linear-gradient(145deg, rgb(var(--nexus-background)), rgb(var(--nexus-sidebar)) 58%, rgb(var(--nexus-background)));
-}
-
-.space-scene::before,
-.space-scene::after {
-  content: '';
-  position: absolute;
-  width: min(42vw, 560px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  pointer-events: none;
-  opacity: 0.05;
-}
-.space-scene::before { left: 15%; top: 4%; background: radial-gradient(circle, rgb(var(--nexus-glow) / 0.16), transparent 68%); }
-.space-scene::after { right: 8%; bottom: -18%; background: radial-gradient(circle, rgb(var(--nexus-cyan) / 0.11), transparent 68%); }
-
-.space-scene__canvas {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: block;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.space-scene__planet-fallback {
-  position: absolute;
-  z-index: 0;
-  display: none;
-  left: var(--planet-x, calc(50% + var(--nexus-sidebar-width, 0px) / 2));
-  top: var(--planet-y, 43%);
-  width: var(--planet-size, clamp(205px, 30vw, 296px));
-  aspect-ratio: 1;
-  transform: translate(-50%, -50%);
-  border: 1px solid rgba(111, 226, 255, 0.35);
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse at 35% 28%, rgba(117, 230, 249, 0.9), transparent 8%),
-    radial-gradient(ellipse at 38% 35%, rgba(24, 127, 165, 0.65), transparent 23%),
-    radial-gradient(ellipse at 64% 72%, rgba(6, 19, 48, 0.98), transparent 56%),
-    radial-gradient(circle at 37% 33%, #20b5d0, #122454 49%, #060a1a 76%);
-  box-shadow: inset -26px -20px 50px rgba(1, 3, 16, 0.9), inset 8px 5px 24px rgba(119, 228, 255, 0.32), 0 0 42px rgba(34, 211, 238, 0.22), 0 0 100px rgba(99, 102, 241, 0.16);
-}
-
-.space-scene__planet-fallback::before,
-.space-scene__planet-fallback::after {
-  content: '';
-  position: absolute;
-  inset: -8%;
-  border: 1px solid rgba(77, 220, 241, 0.32);
-  border-radius: 50%;
-  transform: rotate(-24deg) scaleY(0.36);
-  box-shadow: 0 0 13px rgba(34, 211, 238, 0.18);
-}
-
-.space-scene__planet-fallback::after {
-  inset: -17%;
-  border-color: rgba(139, 92, 246, 0.2);
-  transform: rotate(58deg) scaleY(0.44);
-}
-
-.space-scene[data-webgl='unavailable'][data-planet='true'] .space-scene__planet-fallback {
-  display: block;
-}
-.space-scene[data-webgl='loading'][data-planet='true'] .space-scene__planet-fallback {
-  display: block;
-  opacity: 0.72;
-}
 
 .nexus-app[data-compact='true'] .p-5 { padding: 1rem; }
 .nexus-app[data-compact='true'] .p-4 { padding: 0.75rem; }
@@ -284,19 +205,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   box-shadow: none;
 }
 
-@media (max-width: 767px) {
-  .space-scene__planet-fallback { left: var(--planet-x, 50%); width: var(--planet-size, clamp(205px, 58vw, 234px)); }
-}
 
 /* Professional polish (Phase 9 pulled forward): quiet scrollbars, readable base type */
-.nexus-app { font-size: 14.5px; line-height: 1.55; letter-spacing: -0.006em; }
+.nexus-app { font-size: 15px; line-height: 1.55; letter-spacing: -0.006em; }
 .nexus-app * { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.14) transparent; }
 .nexus-app *::-webkit-scrollbar { width: 8px; height: 8px; }
 .nexus-app *::-webkit-scrollbar-thumb { background: rgb(255 255 255 / 0.13); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 .nexus-app *::-webkit-scrollbar-thumb:hover { background: rgb(255 255 255 / 0.22); background-clip: padding-box; }
 .nexus-app *::-webkit-scrollbar-track { background: transparent; }
 .nexus-chat-scroll { scroll-behavior: smooth; overscroll-behavior: contain; }
-.nexus-markdown { font-size: 15px; line-height: 1.75; }
+.nexus-markdown { font-size: 15.5px; line-height: 1.75; }
 .nexus-markdown p { margin: 0 0 0.85em; }
 .nexus-markdown p:last-child { margin-bottom: 0; }
 .nexus-markdown pre { border-radius: 0.75rem; }

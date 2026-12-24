@@ -2,9 +2,9 @@ import { motion } from 'framer-motion'
 import GlassCard from '../ui/GlassCard.jsx'
 
 const tones = {
-  cyan: 'bg-nexus-cyan/10 text-nexus-cyan shadow-[0_0_24px_rgba(34,211,238,.08)]',
-  purple: 'bg-nexus-purple/10 text-nexus-purple shadow-[0_0_24px_rgba(139,92,246,.08)]',
-  blue: 'bg-indigo-400/10 text-indigo-300 shadow-[0_0_24px_rgba(129,140,248,.08)]',
+  cyan: 'bg-nexus-cyan/10 text-nexus-cyan ',
+  purple: 'bg-nexus-purple/10 text-nexus-purple ',
+  blue: 'bg-white/[0.06] text-slate-300 ',
   green: 'bg-emerald-400/10 text-emerald-300 shadow-[0_0_24px_rgba(52,211,153,.08)]',
 }
 

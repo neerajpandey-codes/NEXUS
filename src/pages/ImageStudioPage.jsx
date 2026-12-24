@@ -357,7 +357,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
           </div>
 
           {negativePromptUnsupported && <p role="alert" className="mt-3 text-[10px] leading-4 text-amber-200">The selected provider does not accept a separate negative prompt. Clear it or choose a provider that supports negative prompts.</p>}
-          <button type="submit" disabled={!validation.valid || !negativeValidation.valid || negativePromptUnsupported || isGenerating || enhancingPrompt || isRateLimited} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-nexus-cyan/20 bg-gradient-to-r nexus-primary-button from-nexus-purple/80 via-indigo-500/80 to-cyan-500/75 px-4 text-xs font-medium text-white shadow-[0_8px_28px_rgba(99,102,241,.18)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45">
+          <button type="submit" disabled={!validation.valid || !negativeValidation.valid || negativePromptUnsupported || isGenerating || enhancingPrompt || isRateLimited} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-nexus-cyan/20 bg-gradient-to-r nexus-primary-button from-slate-200 to-slate-200 px-4 text-xs font-medium text-white  transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45">
             {isGenerating ? <><LoaderCircle size={16} className="animate-spin" />Generating image...</> : <><WandSparkles size={16} />Generate image</>}
           </button>
           {studioState.error && <p role="alert" className="mt-3 rounded-lg border border-rose-400/15 bg-rose-400/[0.06] px-3 py-2.5 text-[11px] leading-5 text-rose-200">{studioState.error}</p>}
@@ -373,7 +373,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
             {image && <span className="shrink-0 rounded-full border border-nexus-subtle bg-black/10 px-2.5 py-1.5 text-[9px] text-slate-500">{image.width} × {image.height}</span>}
           </div>
           <div className="relative flex aspect-square w-full min-w-0 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-nexus-subtle bg-nexus-background">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(34,211,238,0.08),transparent_45%),radial-gradient(ellipse_at_70%_70%,rgba(139,92,246,0.09),transparent_52%)]" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(138,172,152,0.05),transparent_45%),radial-gradient(ellipse_at_70%_70%,rgba(158,163,174,0.05),transparent_52%)]" />
             <AnimatePresence mode="wait">
               {image ? (
                 <motion.div key={image.image_data_url.slice(0, 48)} initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.28 }} className="absolute inset-0 z-10 flex min-w-0 items-center justify-center p-3 sm:p-5">
@@ -381,7 +381,7 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
                 </motion.div>
               ) : (
                 <motion.div key="empty-canvas" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative z-10 mx-auto flex max-w-xs flex-col items-center px-6 py-12 text-center">
-                  <div className="relative mb-5 grid h-20 w-20 place-items-center rounded-[1.65rem] border border-nexus-cyan/15 bg-gradient-to-br from-nexus-cyan/[0.08] to-nexus-purple/[0.1] text-nexus-cyan shadow-[0_0_50px_rgba(99,102,241,.12)]"><span aria-hidden="true" className="absolute inset-2 rounded-[1.2rem] border border-nexus-subtle" /><ImageIcon size={29} strokeWidth={1.35} /></div>
+                  <div className="relative mb-5 grid h-20 w-20 place-items-center rounded-[1.65rem] border border-nexus-cyan/15 bg-gradient-to-br from-nexus-cyan/[0.08] to-nexus-purple/[0.1] text-nexus-cyan "><span aria-hidden="true" className="absolute inset-2 rounded-[1.2rem] border border-nexus-subtle" /><ImageIcon size={29} strokeWidth={1.35} /></div>
                   <p className="text-sm font-medium text-slate-300">Your next idea, visualized.</p>
                   <p className="mt-2 text-[11px] leading-5 text-slate-600">Write a prompt and generate an image. Your result will appear here.</p>
                 </motion.div>

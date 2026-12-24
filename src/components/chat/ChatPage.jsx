@@ -628,12 +628,12 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
   }, [launchRequest?.id, activeConversation?.id, modelsLoading])
 
   return (
-    <section className="relative flex h-[calc(100dvh-168px)] min-h-[420px] w-full min-w-0 gap-3 overflow-hidden sm:gap-4 md:h-[calc(100dvh-116px)] md:min-h-[480px]">
-      <div className="hidden w-[260px] shrink-0 lg:block">
+    <section className="relative flex h-full min-h-0 w-full min-w-0 overflow-hidden">
+      <div className="hidden w-[248px] shrink-0 border-r border-nexus-subtle bg-nexus-sidebar/60 lg:block">
         <ChatHistoryPanel conversations={conversations} activeId={activeId} onSelect={selectConversation} onNewChat={startNewChat} onRename={renameChat} onDelete={deleteChat} />
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-nexus-subtle bg-nexus-panel/60">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-nexus-background">
         <header className="flex h-[58px] shrink-0 items-center justify-between border-b border-nexus-subtle px-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <button type="button" onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen} aria-label={historyOpen ? 'Close chat history' : 'Open chat history'} className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-nexus-subtle text-slate-500 transition hover:bg-white/[0.05] hover:text-white lg:hidden"><History size={16} /></button>
@@ -662,7 +662,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
 
         <div className="min-h-0 flex-1 nexus-chat-scroll overflow-y-auto px-4 sm:px-6">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={activeId} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }} className={`mx-auto flex w-full max-w-[920px] flex-col gap-7 ${messages.length ? 'py-5 sm:py-7' : 'h-full'}`}>
+            <motion.div key={activeId} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }} className={`mx-auto flex w-full max-w-[880px] flex-col gap-7 ${messages.length ? 'py-5 sm:py-7' : 'h-full'}`}>
               {messages.length === 0 ? (
                 <ChatEmptyState onSuggest={sendMessage} />
               ) : (
@@ -690,8 +690,8 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
           </AnimatePresence>
         </div>
 
-        <div className="shrink-0 border-t border-nexus-subtle bg-nexus-panel/70 px-3 pb-3 pt-3 sm:px-5 sm:pb-4">
-          <div className="mx-auto w-full max-w-[920px]">
+        <div className="shrink-0 bg-nexus-background px-3 pb-4 pt-2 sm:px-5 sm:pb-5">
+          <div className="mx-auto w-full max-w-[880px]">
             {isAnonymous && guestQuota && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">{guestQuota.remaining} of {guestQuota.limit} guest messages remaining</p>}
             {isAnonymous && quotaLoadError && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">Guest message availability could not be loaded. Chat remains available.</p>}
             {isAnonymous && quotaBusy && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-amber-200/80">All available guest message slots are processing. Please try again shortly.</p>}

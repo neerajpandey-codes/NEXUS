@@ -179,7 +179,7 @@ export default function ImageVariationsDialog({
                 </div>
                 {generationError && <p role="alert" className="mt-3 rounded-lg border border-rose-400/15 bg-rose-400/[0.06] px-3 py-2.5 text-[10px] leading-4 text-rose-200">{generationError}</p>}
                 {retryRemaining > 0 && <p role="status" aria-live="polite" className="mt-2 text-center text-[10px] text-amber-200/80">You can try again in {retryRemaining} {retryRemaining === 1 ? 'second' : 'seconds'}.</p>}
-                <button type="button" onClick={generateSelected} disabled={!validation.valid || !negativeValidation.valid || negativePromptUnsupported || generating || retryRemaining > 0} className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-nexus-cyan/20 bg-gradient-to-r nexus-primary-button from-nexus-purple/80 via-indigo-500/80 to-cyan-500/75 px-4 text-xs font-medium text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45">
+                <button type="button" onClick={generateSelected} disabled={!validation.valid || !negativeValidation.valid || negativePromptUnsupported || generating || retryRemaining > 0} className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-nexus-cyan/20 bg-gradient-to-r nexus-primary-button from-slate-200 to-slate-200 px-4 text-xs font-medium text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45">
                   {generating ? <><LoaderCircle size={15} className="animate-spin" />Generating selected variation...</> : <><WandSparkles size={15} />Generate This Variation</>}
                 </button>
               </div>}

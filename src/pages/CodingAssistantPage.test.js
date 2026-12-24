@@ -38,7 +38,7 @@ test('coding response renders fenced language blocks with a labeled copy action'
   }))
   assert.match(markup, /javascript/)
   assert.match(markup, /aria-label="Copy code"/)
-  assert.match(markup, /text-violet-300/)
+  assert.match(markup, /text-slate-300/)
   assert.match(markup, />const</)
   assert.match(markup, />value</)
   assert.match(markup, />1</)

@@ -16,7 +16,7 @@ function dueLabel(dueAt, timezone) {
 export default function TaskDeleteProposalCard({ proposal, status = 'pending', error = '', onConfirm, onCancel }) {
   const saving = status === 'saving'
   const current = proposal.existing
-  return <section aria-label="Proposed task deletion" className="mt-3 w-full rounded-2xl border border-rose-400/25 bg-rose-400/[0.045] p-3 sm:p-4">
+  return <section aria-label="Proposed task deletion" className="mt-3 w-full rounded-2xl border border-nexus-border border-l-4 border-l-rose-400/70 bg-nexus-elevated shadow-[0_8px_28px_rgba(0,0,0,0.35)] p-3 sm:p-4">
     <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-rose-200">Task delete proposal · review before deleting</p>
     <dl className="mt-2">
       <div className="grid gap-1 border-t border-nexus-subtle/70 py-2 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:gap-3">
