@@ -10,6 +10,11 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from app.core.config import settings
+from app.services.reminders import (
+    cancel_reminders_for_task,
+    ensure_reminder_tables,
+    sync_reminder_for_task,
+)
 
 
 class MemoryLimitReached(Exception):
@@ -133,6 +138,8 @@ class UserWorkspaceStore:
                     "CREATE INDEX IF NOT EXISTS nexus_action_audit_owner_created "
                     "ON nexus_action_audit(owner_user_id, created_at DESC)"
                 )
+                # Phase 4B scheduler/push tables (additive only).
+                ensure_reminder_tables(connection)
                 connection.commit()
             self._initialized = True
 
@@ -189,6 +196,7 @@ class UserWorkspaceStore:
                     )
                     if not same_task:
                         raise TaskIdempotencyConflict
+                    sync_reminder_for_task(connection, owner, dict(existing))
                     return self._task(existing)
             connection.execute(
                 """INSERT INTO nexus_tasks
@@ -202,6 +210,7 @@ class UserWorkspaceStore:
                 "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
                 (owner, task_id),
             ).fetchone()
+            sync_reminder_for_task(connection, owner, dict(row))
         return self._task(row)
 
     def update_task(
@@ -240,6 +249,8 @@ class UserWorkspaceStore:
                         "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
                         (owner, safe_id),
                     ).fetchone()
+                    if replayed is not None:
+                        sync_reminder_for_task(connection, owner, dict(replayed))
                     return self._task(replayed) if replayed else None
             existing = connection.execute(
                 "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
@@ -273,6 +284,9 @@ class UserWorkspaceStore:
                 "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
                 (owner, safe_id),
             ).fetchone()
+            if row is not None:
+                # Covers schedule edits and complete/reopen status changes.
+                sync_reminder_for_task(connection, owner, dict(row))
         return self._task(row) if row else None
 
     def delete_task(
@@ -309,6 +323,7 @@ class UserWorkspaceStore:
                 return False
             if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
                 raise TaskVersionConflict
+            cancel_reminders_for_task(connection, owner, safe_id)
             deleted = connection.execute(
                 "DELETE FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
                 (owner, safe_id),
@@ -391,6 +406,7 @@ class UserWorkspaceStore:
                     "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
                     (owner, safe_id),
                 ).fetchone()
+                sync_reminder_for_task(connection, owner, dict(row))
                 result["task"] = self._task(row)
             elif kind == "task_plan":
                 created = []
@@ -408,6 +424,7 @@ class UserWorkspaceStore:
                         "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
                         (owner, task_id),
                     ).fetchone()
+                    sync_reminder_for_task(connection, owner, dict(row))
                     created.append(self._task(row))
                 result["tasks"] = created
             elif kind == "memory_save":

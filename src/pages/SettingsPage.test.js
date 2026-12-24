@@ -32,7 +32,10 @@ test('Settings shows real account data, working profile-name editor, and unavail
   assert.doesNotMatch(markup, /No saved information yet|Add information you choose to keep/)
   assert.match(markup, /Task reminders/)
   assert.match(markup, /Reminder lead time/)
-  assert.match(markup, /no push service, so closed-app notifications are not available/)
+  assert.match(markup, /Push notifications \(closed tab\)/)
+  assert.match(markup, /delivery is not guaranteed/)
+  assert.match(markup, /free-tier staging/)
+  assert.doesNotMatch(markup, /no push service/)
   assert.doesNotMatch(markup, /Alex Morgan|alex\.morgan@nexus\.ai|Saved notification preferences; delivery is not configured/)
 })
 

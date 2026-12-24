@@ -1,5 +1,7 @@
 """FastAPI application entry point."""
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,12 +19,17 @@ from app.api.routes.presentations import router as presentations_router
 from app.api.routes.owner import router as owner_router
 from app.api.routes.tasks import router as tasks_router
 from app.api.routes.actions import router as actions_router
+from app.api.routes.reminders import router as reminders_router
 from app.core.config import settings
 from app.core.request_body_limits import PdfRequestBodyLimitMiddleware
 from app.services.image_history import image_history_store
 from app.services.guest_chat_quota import guest_chat_quota_store
 from app.services.owner_profile import owner_profile_store
+from app.services.push_delivery import make_push_sender, push_configured
+from app.services.reminders import scheduler_loop
 from app.services.task_store import workspace_store
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -33,9 +40,27 @@ async def lifespan(app: FastAPI):
     owner_profile_store.initialize()
     workspace_store.initialize()
     app.state.local_initialization_complete = True
+    # Phase 4B reminder scheduler: one asyncio loop in this process,
+    # 30 s tick, first tick immediately (restart recovery). It runs even
+    # when VAPID is unconfigured so missed/cancelled bookkeeping stays
+    # honest; delivery itself is disabled until VAPID env vars are set.
+    scheduler_task = None
+    if settings.reminder_scheduler_enabled:
+        logger.info(
+            "reminder_scheduler_starting push_configured=%s", push_configured()
+        )
+        scheduler_task = asyncio.create_task(
+            scheduler_loop(workspace_store.database_path, make_push_sender)
+        )
     try:
         yield
     finally:
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            try:
+                await scheduler_task
+            except asyncio.CancelledError:
+                pass
         app.state.local_initialization_complete = False
 
 
@@ -76,6 +101,7 @@ app.include_router(presentations_router, prefix=settings.api_prefix)
 app.include_router(owner_router, prefix=settings.api_prefix)
 app.include_router(tasks_router, prefix=settings.api_prefix)
 app.include_router(actions_router, prefix=settings.api_prefix)
+app.include_router(reminders_router, prefix=settings.api_prefix)
 app.include_router(documents_router, prefix=settings.api_prefix)
 app.include_router(images_router, prefix=settings.api_prefix)
 

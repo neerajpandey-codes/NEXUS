@@ -43,3 +43,11 @@ services:
         sync: false
       - key: IMAGE_PROVIDER
         value: ovhcloud
+      # Phase 4B Web Push VAPID keys (generate once, see
+      # docs/NEXUS_PHASE4B_SCHEDULER_PLAN.md; private key server-only)
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false

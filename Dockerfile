@@ -8,6 +8,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.js postcss.config.js tailwind.config.js ./
 COPY src ./src
+COPY public ./public
 # Public browser config only. VITE_API_BASE_URL stays empty: same-origin API.
 ARG VITE_SUPABASE_URL=""
 ARG VITE_SUPABASE_PUBLISHABLE_KEY=""

@@ -1,9 +1,11 @@
 # NEXUS Phase 4B — Scheduler & Reminder Delivery Plan
 
-Status: **plan only, not implemented** (2026-12-23). Phase 4A in-app
-reminders stay intact until 4B is built and live-tested. Nothing in this
-plan claims closed-browser/closed-app notifications work today — they do
-not, and will not until the push infrastructure below exists and is tested.
+Status: **implemented 2026-12-24, live test pending.** Built per this
+plan in the inspection copy with mocked push delivery in tests; closed-tab
+push has **not** been live-verified yet and must not be claimed working
+until the live-test steps at the bottom pass on staging with real VAPID
+keys. Phase 4A in-app reminders remain intact as the fallback. See
+"Implementation record" at the end of this document.
 
 ## Current state (inspected 2026-12-23)
 
@@ -158,3 +160,94 @@ orders of magnitude; the claim-by-UPDATE design already tolerates that.
 - No email/SMS reminders, no native mobile push, no Redis/Celery,
   no paid service as a hard dependency, no change to 4A behaviour until
   4B delivery is proven live.
+
+## Implementation record (2026-12-24)
+
+Implemented as planned, with these concrete choices:
+
+- Tables (additive, same SQLite DB): `nexus_task_reminders`,
+  `nexus_push_subscriptions`, `nexus_user_preferences` (the last also
+  carries last-delivery status/error for Settings). `task_id` has no
+  FOREIGN KEY on purpose: reminder rows are the audit trail and survive
+  task deletion as `cancelled` rows.
+- Lifecycle runs inside the existing task transactions
+  (`backend/app/services/task_store.py` calls
+  `app/services/reminders.py:sync_reminder_for_task`): create, schedule
+  edit, complete, reopen, delete, and Action Engine task-status/plan
+  paths all cancel the old window and create the new
+  `task_id:due_at:lead_minutes` dedupe row. A `sent` window is never
+  resurrected by complete/reopen.
+- Scheduler: asyncio loop in the FastAPI lifespan, 30 s tick, first tick
+  immediately (restart recovery), batch 100, atomic claim
+  (`UPDATE ... WHERE status IN ('pending','failed')`), retry backoff
+  1 m / 5 m / 15 m, max 3 attempts then `missed`. No subscription or
+  unconfigured push defers without burning attempts. Past-due delivery
+  within the 24 h grace is labelled "Missed reminder"; beyond grace the
+  row is marked `missed` without notifying.
+- Delivery: `pywebpush` (added to `backend/requirements.txt`) via
+  `app/services/push_delivery.py`. Subscriptions returning 404/410 are
+  deleted. Payload is title + due label in the task timezone + deep link
+  `/?page=tasks` + shared dedupe tag; the service worker also posts the
+  dedupe key to open tabs so the 4A in-tab path stays quiet.
+- API (verified auth, owner-scoped, rate-limited):
+  `GET/PUT /api/reminders/preferences`, `GET /api/push/status`,
+  `POST/DELETE /api/push/subscriptions`, `POST /api/push/test`.
+  Preference sync: server wins after first sync; local 4A values upload
+  once. A lead/enabled change resyncs all open tasks server-side.
+- Frontend: `public/sw.js` (push + notification-click deep link; no asset
+  caching), registered **only** from the Settings "Enable push
+  notifications" button. Settings shows permission/configured/subscribed
+  states, test button, last delivery, and honest free-tier limits copy.
+  Dockerfile now copies `public/` so `sw.js` reaches `dist/`.
+
+### Owner setup: VAPID keys (names only — never commit values)
+
+Set in Render (or `backend/.env` locally): `VAPID_PUBLIC_KEY`,
+`VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (a contact URI such as
+`mailto:you@example.com`). Without all three, push is disabled
+gracefully and Settings says so. Generate a pair once, locally:
+
+```powershell
+.\.venv\Scripts\python.exe - <<'PY'
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import serialization
+import base64
+k = ec.generate_private_key(ec.SECP256R1())
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+print('VAPID_PUBLIC_KEY=' + b64(k.public_key().public_bytes(
+    serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)))
+print('VAPID_PRIVATE_KEY=' + b64(
+    k.private_numbers().private_value.to_bytes(32, 'big')))
+PY
+```
+
+Paste the values only into Render env settings / `backend/.env`. The
+private key must never go in the repo, frontend env, or chat. Rotating
+keys invalidates existing subscriptions (users re-enable push).
+
+### Honest limits (unchanged from the plan)
+
+- Free-tier sleep: a sleeping instance cannot fire on time; delivery
+  happens at next wake within the 24 h grace, labelled missed when past
+  due. Ephemeral staging storage can lose reminder/subscription rows on
+  redeploy. On-time closed-app delivery needs an always-on instance and
+  persistent disk — deployment decisions, not code.
+- Tests use a mocked push sender; no live push service was contacted.
+
+### Live-test steps (staging, after owner sets VAPID env vars)
+
+1. Deploy, sign in, Settings → Task reminders: push section shows
+   "Enable push notifications" (not "not configured").
+2. Enable push, grant permission, "Send test notification" → notification
+   arrives; click → My Tasks opens.
+3. Create a task due in ~16 minutes with 15-minute lead; close the tab;
+   reminder arrives around fire time; click deep-links to My Tasks.
+4. Duplicate check: reopen tab before fire time — only one visible
+   notification for the window (bell still lists the task).
+5. Missed check: create a task already past due within 24 h, wait a
+   tick → "Missed reminder" label. Complete a task before its window →
+   no notification.
+6. Restart/sleep check: note delivery time vs fire time after the free
+   instance sleeps; confirm Settings last-delivery status matches.
+Only after these pass may closed-tab notifications be claimed working,
+with the free-tier sleep caveat.

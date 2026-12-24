@@ -17,9 +17,21 @@ import { SettingsPreferencesProvider } from './hooks/useSettingsPreferences.js'
 import { useAuth } from './context/AuthContext.js'
 import { openDashboardPrompt } from './lib/dashboardWorkspace.js'
 
+function initialPageFromUrl() {
+  // Phase 4B push deep link: /?page=tasks opens My Tasks directly.
+  try {
+    const page = new URLSearchParams(window.location.search).get('page')
+    if (page === 'tasks') {
+      window.history.replaceState(null, '', window.location.pathname)
+      return 'My Tasks'
+    }
+  } catch { /* default page below */ }
+  return 'Dashboard'
+}
+
 export default function App() {
   const auth = useAuth()
-  const [activePage, setActivePage] = useState('Dashboard')
+  const [activePage, setActivePage] = useState(initialPageFromUrl)
   const [imageStudioState, setImageStudioState] = useState({ ownerUserId: null, status: 'idle', result: null, error: '' })
   const [chatLaunchRequest, setChatLaunchRequest] = useState(null)
   const [dismissedLinkMessage, setDismissedLinkMessage] = useState('')
@@ -31,6 +43,19 @@ export default function App() {
   useEffect(() => {
     if (auth.emailGuestLinkResult?.verified) setActivePage('Account')
   }, [auth.emailGuestLinkResult?.verified])
+
+  // Phase 4B: notification click in an already-open tab focuses it and
+  // asks the app to navigate (service worker postMessage).
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker) return undefined
+    const onMessage = (event) => {
+      if (event.data?.type === 'nexus-navigate' && event.data.page === 'My Tasks') {
+        setActivePage('My Tasks')
+      }
+    }
+    navigator.serviceWorker.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+  }, [])
 
   useEffect(() => {
     if (auth.isPasswordRecovery) setActivePage('Account')

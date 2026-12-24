@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchUserTasks } from '../lib/api.js'
 import { USER_TASKS_UPDATED_EVENT } from '../lib/personalWorkspace.js'
-import { readSettingsPreferences } from '../lib/settingsStorage.js'
+import { readSettingsPreferences, writeSettingsPreferences } from '../lib/settingsStorage.js'
+import { syncReminderPreferences } from '../lib/pushNotifications.js'
 import {
   formatDueRelative,
   getReminderTasks,
@@ -39,6 +40,45 @@ export default function useTaskReminders({ userId, isAuthenticated, authLoading 
   const [state, setState] = useState({ userId: null, reminders: [], enabled: true, leadMinutes: 60 })
   const currentUserId = useRef(userId)
   currentUserId.current = userId
+  const syncedUserId = useRef(null)
+
+  // Phase 4B: sync reminder preferences with the server scheduler once
+  // per account per session. Server value wins after first sync; before
+  // that the local Phase 4A choices are uploaded. Best-effort: the bell
+  // keeps working from local settings if this fails.
+  useEffect(() => {
+    if (authLoading || !isAuthenticated || !userId || syncedUserId.current === userId) {
+      return undefined
+    }
+    syncedUserId.current = userId
+    let cancelled = false
+    const local = readSettingsPreferences(userId)
+    syncReminderPreferences({ local: local.reminders }).then((result) => {
+      if (cancelled || currentUserId.current !== userId || !result.changed) return
+      const current = readSettingsPreferences(userId)
+      writeSettingsPreferences(userId, {
+        ...current,
+        reminders: { enabled: result.enabled, leadMinutes: result.leadMinutes },
+      })
+    }).catch(() => { /* bell remains local-settings driven */ })
+    return () => { cancelled = true }
+  }, [authLoading, isAuthenticated, userId])
+
+  // Phase 4B dedupe: when the service worker shows a push notification,
+  // it posts the shared dedupe key so the in-tab path marks that window
+  // notified and does not double-notify.
+  useEffect(() => {
+    if (!isAuthenticated || !userId || typeof navigator === 'undefined'
+      || !navigator.serviceWorker) return undefined
+    const onMessage = (event) => {
+      if (event.data?.type === 'nexus-reminder-notified'
+        && typeof event.data.dedupeKey === 'string') {
+        markRemindersNotified(userId, [event.data.dedupeKey])
+      }
+    }
+    navigator.serviceWorker.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+  }, [isAuthenticated, userId])
 
   useEffect(() => {
     if (authLoading || !isAuthenticated || !userId) {

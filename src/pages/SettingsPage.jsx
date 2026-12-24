@@ -7,7 +7,17 @@ import useSettingsPreferences from '../hooks/useSettingsPreferences.js'
 import { settingsDefaults } from '../data/phase7Data.js'
 import { useAuth } from '../context/AuthContext.js'
 import { getAccountIdentityInfo } from '../lib/authForms.js'
-import { fetchOwnerProfile, saveOwnerProfile } from '../lib/api.js'
+import { fetchOwnerProfile, saveOwnerProfile, saveReminderPreferences, sendTestPushNotification } from '../lib/api.js'
+import {
+  PUSH_HONEST_LIMITS_COPY,
+  browserTimezone,
+  describeLastDelivery,
+  describePushState,
+  disablePushNotifications,
+  enablePushNotifications,
+  readPushState,
+  syncReminderPreferences,
+} from '../lib/pushNotifications.js'
 import { REMINDER_LEAD_OPTIONS } from '../lib/taskReminders.js'
 
 const appearanceOptions = [
@@ -62,10 +72,21 @@ export default function SettingsPage({ onNavigate }) {
     general: { ...current.general, [field]: value },
   }))
 
-  const updateReminders = (field, value) => setPreferences((current) => ({
-    ...current,
-    reminders: { ...current.reminders, [field]: value },
-  }))
+  const updateReminders = (field, value) => {
+    const next = { ...preferences.reminders, [field]: value }
+    setPreferences((current) => ({
+      ...current,
+      reminders: { ...current.reminders, [field]: value },
+    }))
+    // Phase 4B: the server scheduler needs the same enabled/lead values.
+    // Local settings stay the UI cache; a failed sync is surfaced, and
+    // the next Settings visit re-syncs (server wins after first sync).
+    if (!auth.isLoading && auth.isAuthenticated) {
+      saveReminderPreferences({ ...next, timezone: browserTimezone() })
+        .then(() => setReminderSyncFeedback(null))
+        .catch(() => setReminderSyncFeedback('Reminder settings saved on this device, but syncing to the server failed. Push reminders may use the previous setting until sync succeeds.'))
+    }
+  }
 
   const updateVoice = (field, value) => setPreferences((current) => ({
     ...current,
@@ -84,6 +105,99 @@ export default function SettingsPage({ onNavigate }) {
     if (typeof Notification === 'undefined') return
     try { setNotificationPermission(await Notification.requestPermission()) } catch { /* keep current state */ }
   }
+
+  // Phase 4B push state. Reading state never registers the service
+  // worker or prompts; only the Enable button below does that.
+  const [pushState, setPushState] = useState(null)
+  const [pushBusy, setPushBusy] = useState(false)
+  const [pushFeedback, setPushFeedback] = useState(null)
+  const [reminderSyncFeedback, setReminderSyncFeedback] = useState(null)
+
+  const refreshPushState = async () => {
+    try {
+      setPushState(await readPushState())
+    } catch {
+      setPushState(null)
+      setPushFeedback({ success: false, message: 'Push notification status could not be loaded right now.' })
+    }
+  }
+
+  useEffect(() => {
+    if (auth.isLoading || !auth.isAuthenticated) return undefined
+    let cancelled = false
+    // Server preference wins after first sync; reflect it in the UI.
+    syncReminderPreferences({ local: preferences.reminders }).then((result) => {
+      if (cancelled || !result.changed) return
+      setPreferences((current) => ({
+        ...current,
+        reminders: { enabled: result.enabled, leadMinutes: result.leadMinutes },
+      }))
+    }).catch(() => { /* local settings remain in effect */ })
+    readPushState().then((state) => { if (!cancelled) setPushState(state) }).catch(() => {
+      if (!cancelled) setPushFeedback({ success: false, message: 'Push notification status could not be loaded right now.' })
+    })
+    return () => { cancelled = true }
+    // Run once per signed-in account; preferences are read at mount time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.isLoading, auth.isAuthenticated, auth.userId])
+
+  const handleEnablePush = async () => {
+    if (pushBusy) return
+    setPushBusy(true)
+    setPushFeedback(null)
+    try {
+      const result = await enablePushNotifications()
+      setNotificationPermission(result.permission)
+      if (result.subscribed) {
+        setPushFeedback({ success: true, message: 'Push notifications enabled on this device. Send a test to confirm delivery.' })
+      } else {
+        setPushFeedback({ success: false, message: 'Notification permission was not granted, so push stays off. The in-app bell still works.' })
+      }
+      await refreshPushState()
+    } catch (error) {
+      setPushFeedback({ success: false, message: error.message || 'Push notifications could not be enabled.' })
+    } finally {
+      setPushBusy(false)
+    }
+  }
+
+  const handleDisablePush = async () => {
+    if (pushBusy) return
+    setPushBusy(true)
+    setPushFeedback(null)
+    try {
+      await disablePushNotifications()
+      setPushFeedback({ success: true, message: 'Push notifications disabled on this device.' })
+      await refreshPushState()
+    } catch (error) {
+      setPushFeedback({ success: false, message: error.message || 'Push notifications could not be disabled.' })
+    } finally {
+      setPushBusy(false)
+    }
+  }
+
+  const handleTestPush = async () => {
+    if (pushBusy) return
+    setPushBusy(true)
+    setPushFeedback(null)
+    try {
+      const result = await sendTestPushNotification()
+      setPushFeedback(result.sent > 0
+        ? { success: true, message: `Test notification sent to ${result.sent} device${result.sent === 1 ? '' : 's'}.` }
+        : { success: false, message: 'The test notification could not be delivered. Check browser notification permission and try again.' })
+      await refreshPushState()
+    } catch (error) {
+      setPushFeedback({ success: false, message: error.message || 'The test notification could not be sent.' })
+    } finally {
+      setPushBusy(false)
+    }
+  }
+
+  const pushDescription = describePushState(
+    !auth.isLoading && !auth.isAuthenticated
+      ? { support: { supported: true }, permission: notificationPermission, status: { configured: true }, subscribed: false }
+      : pushState,
+  )
 
   const resetSettings = () => setPreferences(structuredClone(settingsDefaults))
 
@@ -187,7 +301,7 @@ export default function SettingsPage({ onNavigate }) {
           })}</div>
         </SettingsSection>
 
-        <SettingsSection icon={Bell} title="Task reminders" description="In-app reminders while NEXUS is open" delay={0.12}>
+        <SettingsSection icon={Bell} title="Task reminders" description="In-app bell, browser alerts, and optional push after closing the tab" delay={0.12}>
           <SettingsToggle title="Task reminders" description="Show due and overdue tasks in the reminder bell and Dashboard." checked={preferences.reminders.enabled} onChange={(value) => updateReminders('enabled', value)} />
           <div className="flex flex-wrap items-center justify-between gap-3 py-4">
             <span><span className="block text-[11px] font-medium text-slate-300">Remind me</span><span className="mt-1 block text-[9px] text-slate-600">How early a task enters your reminder window.</span></span>
@@ -196,7 +310,7 @@ export default function SettingsPage({ onNavigate }) {
             </select>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nexus-subtle py-4">
-            <span><span className="block text-[11px] font-medium text-slate-300">Browser notifications</span><span className="mt-1 block max-w-md text-[9px] leading-4 text-slate-600">Optional alerts while the NEXUS tab is open. There is no push service, so closed-app notifications are not available yet.</span></span>
+            <span><span className="block text-[11px] font-medium text-slate-300">Browser notifications</span><span className="mt-1 block max-w-md text-[9px] leading-4 text-slate-600">Optional alerts while the NEXUS tab is open. Push below covers the closed-tab case when the server is configured.</span></span>
             {notificationPermission === 'granted'
               ? <span className="text-[10px] text-emerald-300">Enabled in this browser</span>
               : notificationPermission === 'denied'
@@ -204,6 +318,27 @@ export default function SettingsPage({ onNavigate }) {
                 : notificationPermission === 'unsupported'
                   ? <span className="text-[10px] text-slate-500">Not supported in this browser</span>
                   : <button type="button" onClick={requestNotificationPermission} className="min-h-11 rounded-lg border border-nexus-cyan/20 bg-nexus-cyan/[0.05] px-4 text-[10px] text-nexus-cyan">Enable browser notifications</button>}
+          </div>
+          <div className="border-t border-nexus-subtle py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span><span className="block text-[11px] font-medium text-slate-300">Push notifications (closed tab)</span><span className="mt-1 block max-w-md text-[9px] leading-4 text-slate-600">{!auth.isLoading && !auth.isAuthenticated ? 'Sign in to enable push reminders on this device.' : pushDescription.label}</span></span>
+              {!auth.isLoading && auth.isAuthenticated && (
+                <span className="flex flex-wrap items-center gap-2">
+                  {pushDescription.kind === 'enabled'
+                    ? <>
+                      <button type="button" onClick={handleTestPush} disabled={pushBusy} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-nexus-cyan/20 bg-nexus-cyan/[0.05] px-4 text-[10px] text-nexus-cyan disabled:cursor-not-allowed disabled:opacity-50">{pushBusy && <LoaderCircle size={13} className="animate-spin" />}Send test notification</button>
+                      <button type="button" onClick={handleDisablePush} disabled={pushBusy} className="min-h-11 rounded-lg border border-nexus-subtle px-4 text-[10px] text-slate-300 disabled:cursor-not-allowed disabled:opacity-50">Disable push</button>
+                    </>
+                    : (pushDescription.kind === 'disabled' || pushDescription.kind === 'loading')
+                      ? <button type="button" onClick={handleEnablePush} disabled={pushBusy || pushDescription.kind === 'loading'} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-nexus-cyan/20 bg-nexus-cyan/[0.05] px-4 text-[10px] text-nexus-cyan disabled:cursor-not-allowed disabled:opacity-50">{pushBusy && <LoaderCircle size={13} className="animate-spin" />}Enable push notifications</button>
+                      : null}
+                </span>
+              )}
+            </div>
+            <p className="mt-3 max-w-xl text-[9px] leading-4 text-slate-600">{PUSH_HONEST_LIMITS_COPY}</p>
+            {pushState?.status && <p className="mt-2 text-[9px] leading-4 text-slate-500">{describeLastDelivery(pushState.status)}</p>}
+            {pushFeedback && <p role={pushFeedback.success ? 'status' : 'alert'} className={`mt-2 text-[10px] ${pushFeedback.success ? 'text-emerald-300' : 'text-rose-300'}`}>{pushFeedback.message}</p>}
+            {reminderSyncFeedback && <p role="alert" className="mt-2 text-[10px] text-rose-300">{reminderSyncFeedback}</p>}
           </div>
         </SettingsSection>
 

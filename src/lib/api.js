@@ -1500,3 +1500,141 @@ export function uploadPdf(file, { signal, onProgress, timeoutMs = 120_000 } = {}
     })
   })
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4B reminder preferences + Web Push. Ownership is the verified
+// bearer token only; the VAPID private key never reaches the frontend.
+// ---------------------------------------------------------------------------
+
+async function requestReminderResource(path, { method = 'GET', body, signal, request = authenticatedFetch } = {}) {
+  assertApiConfigured()
+  let response
+  try {
+    response = await request(`${apiBaseUrl}/api/${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+    throw new Error('Reminder settings could not be reached. Please try again.')
+  }
+  if (response.status === 204 && response.ok) return null
+  let result = null
+  try { result = await response.json() } catch {
+    if (response.ok) throw new Error('Reminder settings returned an unreadable response.')
+  }
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('Sign in again to manage reminder settings.')
+    // 409 carries an honest, user-safe explanation (push not configured /
+    // no subscription yet); surface it instead of a generic failure.
+    if (response.status === 409 && typeof result?.detail === 'string') throw new Error(result.detail)
+    throw new Error('Reminder settings are temporarily unavailable. Please try again.')
+  }
+  return result
+}
+
+function normalizeReminderPreferences(value) {
+  if (!value || typeof value !== 'object'
+    || typeof value.reminders_enabled !== 'boolean'
+    || ![15, 60, 1440].includes(value.lead_minutes)
+    || typeof value.timezone !== 'string' || !value.timezone
+    || typeof value.synced !== 'boolean') {
+    throw new Error('The backend returned invalid reminder preferences.')
+  }
+  return {
+    enabled: value.reminders_enabled,
+    leadMinutes: value.lead_minutes,
+    timezone: value.timezone,
+    synced: value.synced,
+  }
+}
+
+export async function fetchReminderPreferences({ signal, request = authenticatedFetch } = {}) {
+  return normalizeReminderPreferences(
+    await requestReminderResource('reminders/preferences', { signal, request }),
+  )
+}
+
+export async function saveReminderPreferences(preferences, { signal, request = authenticatedFetch } = {}) {
+  if (!preferences || typeof preferences.enabled !== 'boolean'
+    || ![15, 60, 1440].includes(preferences.leadMinutes)
+    || typeof preferences.timezone !== 'string' || !preferences.timezone) {
+    throw new Error('Choose valid reminder settings before saving.')
+  }
+  return normalizeReminderPreferences(await requestReminderResource('reminders/preferences', {
+    method: 'PUT',
+    body: {
+      reminders_enabled: preferences.enabled,
+      lead_minutes: preferences.leadMinutes,
+      timezone: preferences.timezone,
+    },
+    signal,
+    request,
+  }))
+}
+
+export async function fetchPushStatus({ signal, request = authenticatedFetch } = {}) {
+  const value = await requestReminderResource('push/status', { signal, request })
+  if (!value || typeof value !== 'object'
+    || typeof value.configured !== 'boolean'
+    || !(value.public_key === null || typeof value.public_key === 'string')
+    || !Number.isInteger(value.subscription_count) || value.subscription_count < 0) {
+    throw new Error('The backend returned invalid push status.')
+  }
+  return {
+    configured: value.configured,
+    publicKey: value.public_key,
+    subscriptionCount: value.subscription_count,
+    lastDeliveryStatus: typeof value.last_delivery_status === 'string' ? value.last_delivery_status : null,
+    lastDeliveryAt: typeof value.last_delivery_at === 'string' ? value.last_delivery_at : null,
+    lastDeliveryError: typeof value.last_delivery_error === 'string' ? value.last_delivery_error : null,
+  }
+}
+
+export async function savePushSubscription(subscription, { signal, request = authenticatedFetch, userAgent = '' } = {}) {
+  if (!subscription || typeof subscription.endpoint !== 'string'
+    || typeof subscription.keys?.p256dh !== 'string'
+    || typeof subscription.keys?.auth !== 'string') {
+    throw new Error('The browser returned an invalid push subscription.')
+  }
+  const value = await requestReminderResource('push/subscriptions', {
+    method: 'POST',
+    body: {
+      endpoint: subscription.endpoint,
+      keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+      user_agent: typeof userAgent === 'string' ? userAgent.slice(0, 300) : '',
+    },
+    signal,
+    request,
+  })
+  if (!value || value.subscribed !== true || !Number.isInteger(value.subscription_count)) {
+    throw new Error('The backend returned invalid push subscription data.')
+  }
+  return { subscribed: true, subscriptionCount: value.subscription_count }
+}
+
+export async function deletePushSubscription(endpoint, { signal, request = authenticatedFetch } = {}) {
+  if (typeof endpoint !== 'string' || !endpoint) throw new Error('Invalid push subscription.')
+  await requestReminderResource('push/subscriptions', {
+    method: 'DELETE', body: { endpoint }, signal, request,
+  })
+}
+
+export async function sendTestPushNotification({ signal, request = authenticatedFetch } = {}) {
+  const value = await requestReminderResource('push/test', { method: 'POST', signal, request })
+  if (!value || ![value.sent, value.failed, value.removed, value.subscription_count]
+    .every((count) => Number.isInteger(count) && count >= 0)) {
+    throw new Error('The backend returned an invalid test notification result.')
+  }
+  return {
+    sent: value.sent,
+    failed: value.failed,
+    removed: value.removed,
+    subscriptionCount: value.subscription_count,
+  }
+}

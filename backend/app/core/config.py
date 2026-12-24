@@ -217,6 +217,17 @@ class Settings:
         os.getenv("NEXUS_FRONTEND_DIST_DIR", "").strip()
         or str(Path(__file__).resolve().parents[3] / "dist")
     ).expanduser().resolve()
+    # Phase 4B Web Push (VAPID). All three must be set for push delivery;
+    # absent values disable push gracefully. The private key is server-only
+    # and must never be committed or sent to the frontend.
+    vapid_public_key: str | None = os.getenv("VAPID_PUBLIC_KEY")
+    vapid_private_key: str | None = os.getenv("VAPID_PRIVATE_KEY")
+    vapid_subject: str | None = os.getenv("VAPID_SUBJECT")
+    # In-process reminder scheduler loop (30 s tick). Disable only for
+    # debugging; reminders then wait until a later process run.
+    reminder_scheduler_enabled: bool = os.getenv(
+        "NEXUS_REMINDER_SCHEDULER_ENABLED", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
 
 
 settings = Settings()
