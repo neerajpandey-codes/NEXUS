@@ -727,13 +727,17 @@ test('image provider registry validates safe metadata and never exposes credenti
     providers: [
       { provider_id: 'ovhcloud', model_id: 'stable-diffusion-xl-base-v10', display_name: 'OVHcloud SDXL', configured: true, supports_negative_prompt: true, configuration_message: 'Configured on the server.' },
       { provider_id: 'google_gemini', model_id: 'gemini-image', display_name: 'Gemini Image', configured: false, supports_negative_prompt: false, configuration_message: 'Not configured.' },
-      { provider_id: 'cloudflare_workers_ai', model_id: '@cf/black-forest-labs/flux-2-dev', display_name: 'Cloudflare FLUX.2-dev', configured: true, supports_negative_prompt: false, configuration_message: 'Configured on the server.' },
+      { provider_id: 'cloudflare_workers_ai', model_id: '@cf/black-forest-labs/flux-2-dev', display_name: 'Cloudflare FLUX.2-dev', configured: false, supports_negative_prompt: false, configuration_message: 'Not configured.' },
+      { provider_id: 'pollinations', model_id: 'sana', display_name: 'Pollinations · Sana (free, no key)', configured: true, supports_negative_prompt: false, configuration_message: 'Free last-resort fallback.' },
     ],
   }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   const registry = await getImageProviderRegistry()
   assert.equal(registry.defaultProviderId, 'ovhcloud')
+  assert.equal(registry.providers.length, 4)
   assert.equal(registry.providers.find((item) => item.providerId === 'cloudflare_workers_ai').supportsNegativePrompt, false)
-  assert.equal(registry.providers.find((item) => item.providerId === 'cloudflare_workers_ai').configured, true)
+  assert.equal(registry.providers.find((item) => item.providerId === 'cloudflare_workers_ai').configured, false)
+  assert.equal(registry.providers.find((item) => item.providerId === 'pollinations').modelId, 'sana')
+  assert.equal(registry.providers.find((item) => item.providerId === 'pollinations').configured, true)
 })
 
 test('image provider registry rejects unknown IDs and malformed metadata', async () => {

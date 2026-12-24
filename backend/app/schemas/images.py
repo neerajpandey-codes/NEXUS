@@ -75,7 +75,10 @@ class ImageProviderOption(BaseModel):
 
 class ImageProviderRegistryResponse(BaseModel):
     default_provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai", "pollinations"]
-    providers: list[ImageProviderOption] = Field(min_length=3, max_length=3)
+    # Four providers are registered today (including Pollinations). Keep the
+    # bounds tied to the allowlisted Literal above rather than the old
+    # three-provider registry, which made FastAPI reject its own response.
+    providers: list[ImageProviderOption] = Field(min_length=1, max_length=4)
 
 
 class ImagePromptEnhancementRequest(BaseModel):

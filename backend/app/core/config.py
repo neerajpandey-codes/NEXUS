@@ -216,7 +216,7 @@ class Settings:
         1, min(86_400, int(os.getenv("IMAGE_VARIATIONS_RATE_LIMIT_WINDOW_SECONDS", "60")))
     )
     image_provider: str = field(
-        default_factory=lambda: os.getenv("IMAGE_PROVIDER", "ovhcloud").strip().lower()
+        default_factory=lambda: _env_or_default("IMAGE_PROVIDER", "ovhcloud").lower()
     )
     cloudflare_account_id: str | None = field(default_factory=lambda: _clean_env_value(os.getenv("CLOUDFLARE_ACCOUNT_ID")) or None)
     cloudflare_api_token: str | None = field(default_factory=lambda: _clean_env_value(os.getenv("CLOUDFLARE_API_TOKEN")) or None)

@@ -1175,9 +1175,16 @@ export async function getImageProviderRegistry({ signal } = {}) {
     && typeof provider.configured === 'boolean'
     && typeof provider.supports_negative_prompt === 'boolean'
     && typeof provider.configuration_message === 'string'
-  if (!Array.isArray(result?.providers) || result.providers.length !== 3
+  const providerIds = Array.isArray(result?.providers)
+    ? result.providers.map((provider) => provider?.provider_id)
+    : []
+  if (!Array.isArray(result?.providers)
+    || result.providers.length < 1
+    || result.providers.length > imageProviderIds.size
+    || new Set(providerIds).size !== providerIds.length
     || !result.providers.every(validOption)
-    || !imageProviderIds.has(result.default_provider_id)) {
+    || !imageProviderIds.has(result.default_provider_id)
+    || !providerIds.includes(result.default_provider_id)) {
     throw new Error('The NEXUS backend returned invalid image provider data.')
   }
   return {

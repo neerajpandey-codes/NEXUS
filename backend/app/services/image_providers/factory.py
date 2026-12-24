@@ -98,7 +98,13 @@ def image_provider_options() -> tuple[list[dict[str, object]], str]:
             ),
         },
     ]
-    return providers, settings.image_provider
+    default_provider_id = _clean(getattr(settings, "image_provider", "")).lower()
+    if default_provider_id not in {str(item["provider_id"]) for item in providers}:
+        # A blank/quoted/unknown IMAGE_PROVIDER must not make the registry
+        # response fail schema validation and blank the frontend selector.
+        # Generation still fails closed through create_image_provider().
+        default_provider_id = "ovhcloud"
+    return providers, default_provider_id
 
 
 def configured_image_provider_ids() -> list[str]:

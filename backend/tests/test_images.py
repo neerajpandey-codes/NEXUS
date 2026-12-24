@@ -120,11 +120,18 @@ def test_image_provider_registry_is_authenticated_and_contains_safe_metadata(mon
         {"provider_id": "ovhcloud", "model_id": "stable-diffusion-xl-base-v10", "display_name": "OVHcloud SDXL", "configured": True, "supports_negative_prompt": True, "configuration_message": "Configured."},
         {"provider_id": "google_gemini", "model_id": "gemini-image", "display_name": "Google Gemini Image", "configured": False, "supports_negative_prompt": False, "configuration_message": "Not configured."},
         {"provider_id": "cloudflare_workers_ai", "model_id": "@cf/black-forest-labs/flux-2-dev", "display_name": "Cloudflare FLUX.2-dev", "configured": True, "supports_negative_prompt": False, "configuration_message": "Configured."},
+        {"provider_id": "pollinations", "model_id": "sana", "display_name": "Pollinations · Sana (free, no key)", "configured": True, "supports_negative_prompt": False, "configuration_message": "Free last-resort fallback."},
     ], "ovhcloud"))
     response = _get_image_providers()
     assert response.status_code == 200
     body = response.json()
     assert body["default_provider_id"] == "ovhcloud"
+    assert [item["provider_id"] for item in body["providers"]] == [
+        "ovhcloud", "google_gemini", "cloudflare_workers_ai", "pollinations",
+    ]
+    pollinations = next(item for item in body["providers"] if item["provider_id"] == "pollinations")
+    assert pollinations["model_id"] == "sana"
+    assert pollinations["configured"] is True
     cloudflare = next(item for item in body["providers"] if item["provider_id"] == "cloudflare_workers_ai")
     assert cloudflare["model_id"] == "@cf/black-forest-labs/flux-2-dev"
     assert cloudflare["supports_negative_prompt"] is False
@@ -2089,3 +2096,42 @@ def test_gemini_fallback_auth_failure_surfaces_combined_daily_limit(caplog, monk
     assert provider_call.call_count == 2
     logs = " ".join(r.getMessage() for r in caplog.records)
     assert "fallback_skipped_reason=not_configured" in logs  # cloudflare skipped, reason logged
+
+
+def test_no_provider_id_chain_reaches_pollinations(monkeypatch, temporary_image_history_store):
+    """Blank selector/server-default requests still get the full fallback chain."""
+    monkeypatch.setattr(
+        images_route,
+        "configured_image_provider_ids",
+        lambda: ["ovhcloud", "google_gemini", "pollinations"],
+    )
+    models = {
+        "ovhcloud": "stable-diffusion-xl-base-v10",
+        "google_gemini": "gemini-3.1-flash-image",
+        "pollinations": "sana",
+    }
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: (provider_id or "ovhcloud", models[provider_id or "ovhcloud"]),
+    )
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        generated,
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+
+    response = _post_image({"prompt": "Pikachu meadow"})
+
+    assert response.status_code == 200
+    assert response.json()["fallback_used"] is True
+    assert "provider_id" not in provider_call.call_args_list[0].kwargs
+    assert [call.kwargs.get("provider_id") for call in provider_call.call_args_list] == [
+        None, "google_gemini", "pollinations",
+    ]
+    record = _list(temporary_image_history_store, owner_user_id=USER_A)[0][0]
+    assert record.provider_id == "pollinations"
+    assert record.model_id == "sana"
+    assert record.fallback_from_provider_id == "ovhcloud"

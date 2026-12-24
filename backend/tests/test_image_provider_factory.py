@@ -101,6 +101,12 @@ def test_image_provider_options_expose_only_safe_presence_metadata(monkeypatch):
     )
     providers, default_id = factory.image_provider_options()
     assert default_id == "ovhcloud"
+    assert [item["provider_id"] for item in providers] == [
+        "ovhcloud", "google_gemini", "cloudflare_workers_ai", "pollinations",
+    ]
+    pollinations = next(item for item in providers if item["provider_id"] == "pollinations")
+    assert pollinations["model_id"] == "sana"
+    assert pollinations["configured"] is True
     cloudflare = next(item for item in providers if item["provider_id"] == "cloudflare_workers_ai")
     assert cloudflare["configured"] is True
     assert cloudflare["model_id"] == "@cf/black-forest-labs/flux-2-dev"
@@ -171,3 +177,28 @@ def test_blank_gemini_image_model_env_defaults(monkeypatch):
     fresh = Settings()
     assert fresh.gemini_image_model == "gemini-3.1-flash-image"
     assert fresh.gemini_api_key == "quoted-key"
+
+
+def test_image_provider_registry_default_id_is_normalized(monkeypatch):
+    from dataclasses import replace
+    from app.core.config import settings as base_settings
+
+    quoted = replace(base_settings, image_provider=' "POLLINATIONS" ')
+    monkeypatch.setattr(factory, "settings", quoted)
+    providers, default_id = factory.image_provider_options()
+    assert default_id == "pollinations"
+    assert default_id in {item["provider_id"] for item in providers}
+
+    blank = replace(base_settings, image_provider=' "" ')
+    monkeypatch.setattr(factory, "settings", blank)
+    _, default_id = factory.image_provider_options()
+    assert default_id == "ovhcloud"
+
+
+def test_quoted_image_provider_env_is_cleaned(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("IMAGE_PROVIDER", ' "pollinations" ')
+    assert Settings().image_provider == "pollinations"
+    monkeypatch.setenv("IMAGE_PROVIDER", "   ")
+    assert Settings().image_provider == "ovhcloud"
