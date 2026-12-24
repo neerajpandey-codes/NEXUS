@@ -100,3 +100,31 @@ export async function confirmTaskDeleteProposal({
     if (controllers.get(messageId) === controller) controllers.delete(messageId)
   }
 }
+
+export async function confirmActionProposal({
+  messageId, ownerUserId, proposal, controllers, updateProposal, executeAction, notifyTasksUpdated,
+}) {
+  if (!proposal || ['saving', 'saved', 'cancelled'].includes(proposal.status)
+    || controllers.has(messageId)) return false
+  const controller = new AbortController()
+  controllers.set(messageId, controller)
+  updateProposal({ ...proposal, status: 'saving', error: '' })
+  try {
+    await executeAction(proposal, { signal: controller.signal })
+    if (controller.signal.aborted || controllers.get(messageId) !== controller) return false
+    updateProposal({ ...proposal, status: 'saved', error: '' })
+    if (proposal.kind !== 'memory_save') notifyTasksUpdated(ownerUserId)
+    return true
+  } catch (error) {
+    if (!controller.signal.aborted && controllers.get(messageId) === controller) {
+      updateProposal({
+        ...proposal,
+        status: 'pending',
+        error: error.message || 'The action could not be executed. Review it and try again.',
+      })
+    }
+    return false
+  } finally {
+    if (controllers.get(messageId) === controller) controllers.delete(messageId)
+  }
+}

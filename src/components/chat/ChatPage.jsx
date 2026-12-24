@@ -13,7 +13,7 @@ import { createVoiceOutput } from '../../lib/voice.js'
 import { useAuth } from '../../context/AuthContext.js'
 import { dispatchDashboardPrompt } from '../../lib/dashboardWorkspace.js'
 import { resolveSelectedChatModel } from '../../lib/chatModelSelection.js'
-import { createUserTask, deleteUserTask, fetchChatModelRegistry, fetchChatQuota, GuestChatQuotaError, sendChatMessage, updateUserTask, uploadPdf } from '../../lib/api.js'
+import { createUserTask, deleteUserTask, executeActionProposal, fetchChatModelRegistry, fetchChatQuota, GuestChatQuotaError, sendChatMessage, updateUserTask, uploadPdf } from '../../lib/api.js'
 import { useModalFocus } from '../../hooks/useModalFocus.js'
 import {
   deleteConversationDocuments,
@@ -38,6 +38,7 @@ import {
   cancelTaskProposal as cancelTaskProposalAction,
   confirmTaskDeleteProposal as confirmTaskDeleteProposalAction,
   confirmTaskEditProposal as confirmTaskEditProposalAction,
+  confirmActionProposal as confirmActionProposalAction,
   confirmTaskProposal as confirmTaskProposalAction,
 } from '../../lib/taskProposalFlow.js'
 
@@ -420,6 +421,11 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
           status: 'pending',
         } } : {}),
         ...(reply.taskDeletePending ? { taskDeletePending: true } : {}),
+        ...(reply.actionProposal ? { actionProposal: {
+          ...reply.actionProposal,
+          status: 'pending',
+        } } : {}),
+        ...(reply.actionPending ? { actionPending: true } : {}),
         webSearch: webSearchEnabled,
         time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
       }
@@ -565,6 +571,39 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
     )
   }
 
+  const updateActionProposal = (conversationId, messageId, actionProposal) => {
+    setConversations((current) => current.map((conversation) => conversation.id === conversationId
+      ? { ...conversation, messages: conversation.messages.map((message) => message.id === messageId
+        ? { ...message, actionProposal }
+        : message) }
+      : conversation))
+  }
+
+  const confirmActionProposal = async (messageId) => {
+    const conversationId = activeId
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    const proposal = message?.actionProposal
+    if (!proposal) return
+    return confirmActionProposalAction({
+      messageId,
+      ownerUserId: userId,
+      proposal,
+      controllers: taskConfirmationControllersRef.current,
+      updateProposal: (nextProposal) => updateActionProposal(conversationId, messageId, nextProposal),
+      executeAction: executeActionProposal,
+      notifyTasksUpdated: notifyUserTasksUpdated,
+    })
+  }
+
+  const cancelActionProposal = (messageId) => {
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    if (!message?.actionProposal) return
+    cancelTaskProposalAction(
+      message.actionProposal,
+      (nextProposal) => updateActionProposal(activeId, messageId, nextProposal),
+    )
+  }
+
   const summarizeDocuments = () => {
     if (!activeConversation?.documents?.length || typingId !== null) return
     void sendMessage('Summarize the attached PDF documents. Give a concise overview and cite the source filename and page number for key points. If the retrieved passages do not support a point, say so instead of guessing.')
@@ -637,6 +676,8 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
                     onCancelTaskEdit={cancelTaskEditProposal}
                     onConfirmTaskDelete={confirmTaskDeleteProposal}
                     onCancelTaskDelete={cancelTaskDeleteProposal}
+                    onConfirmAction={confirmActionProposal}
+                    onCancelAction={cancelActionProposal}
                     voiceOutputEnabled={preferences.voice?.outputEnabled !== false}
                     isSpeaking={speakingMessageId === message.id}
                     onToggleSpeak={toggleSpeakMessage}

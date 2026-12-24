@@ -521,6 +521,52 @@ function normalizeTaskDeleteProposal(value) {
   }
 }
 
+function normalizeActionProposal(value) {
+  const invalid = () => { throw new Error('The action assistant returned an invalid action proposal.') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || !['task_status', 'task_plan', 'memory_save'].includes(value.kind)
+    || typeof value.summary !== 'string' || !value.summary.trim() || value.summary.length > 300
+    || typeof value.confirmation_key !== 'string' || !resourceIdPattern.test(value.confirmation_key)) invalid()
+  const proposal = {
+    kind: value.kind,
+    summary: value.summary.trim(),
+    confirmationKey: value.confirmation_key,
+  }
+  if (value.kind === 'task_status') {
+    if (!resourceIdPattern.test(value.task_id)
+      || typeof value.expected_updated_at !== 'string' || !Number.isFinite(Date.parse(value.expected_updated_at))
+      || !['pending', 'completed'].includes(value.target_status)) invalid()
+    const existing = normalizeTask(value.existing, 'action_proposal.existing')
+    if (existing.id !== value.task_id) invalid()
+    return {
+      ...proposal, taskId: value.task_id, expectedUpdatedAt: value.expected_updated_at,
+      existing, targetStatus: value.target_status,
+    }
+  }
+  if (value.kind === 'task_plan') {
+    if (!Array.isArray(value.tasks) || value.tasks.length < 2 || value.tasks.length > 10) invalid()
+    const tasks = value.tasks.map((task) => {
+      if (!task || typeof task !== 'object' || Array.isArray(task)
+        || typeof task.title !== 'string' || !task.title.trim() || task.title.length > 160
+        || typeof task.description !== 'string' || task.description.length > 2_000
+        || !(task.due_at === null || typeof task.due_at === 'string' && Number.isFinite(Date.parse(task.due_at)))
+        || typeof task.timezone !== 'string' || !task.timezone.trim() || task.timezone.length > 64) invalid()
+      return {
+        title: task.title.trim(), description: task.description,
+        dueAt: task.due_at, timezone: task.timezone,
+      }
+    })
+    return {
+      ...proposal,
+      planTitle: typeof value.plan_title === 'string' && value.plan_title.trim() ? value.plan_title.trim() : null,
+      tasks,
+    }
+  }
+  if (typeof value.memory_content !== 'string' || !value.memory_content.trim()
+    || value.memory_content.length > 500) invalid()
+  return { ...proposal, memoryContent: value.memory_content.trim() }
+}
+
 function normalizeMemory(value) {
   if (!value || typeof value !== 'object' || !resourceIdPattern.test(value.id)
     || typeof value.content !== 'string' || !value.content.trim() || value.content.length > 500
@@ -567,6 +613,7 @@ async function requestUserResource(path, { method = 'GET', body, signal, request
     if (response.status === 409 && type === 'memory') throw new Error('You have reached the saved-memory limit. Remove an item before adding another.')
     if (response.status === 409 && type === 'task-edit') throw new Error('This task changed or the confirmation was already used. Review the latest task before trying again.')
     if (response.status === 409 && type === 'task-delete') throw new Error('This task changed or the confirmation was already used. Review the latest task before trying again.')
+    if (response.status === 409 && type === 'action') throw new Error('This action changed or the confirmation was already used. Review it before trying again.')
     if (response.status === 422) throw new Error(type === 'memory'
       ? 'Check the saved information and try again.'
       : 'Check the task details and try again.')
@@ -640,6 +687,46 @@ export async function deleteUserTask(taskId, {
     method: 'DELETE', signal, request, type: 'task-delete',
     ...(Object.keys(extraHeaders).length ? { extraHeaders } : {}),
   })
+}
+
+export async function executeActionProposal(proposal, { signal, request = authenticatedFetch } = {}) {
+  if (!proposal || !resourceIdPattern.test(proposal.confirmationKey ?? '')) {
+    throw new Error('The action confirmation could not be safely identified. Please review the proposal again.')
+  }
+  const body = {
+    proposal: {
+      kind: proposal.kind,
+      summary: proposal.summary,
+      confirmation_key: proposal.confirmationKey,
+      task_id: proposal.taskId ?? null,
+      expected_updated_at: proposal.expectedUpdatedAt ?? null,
+      existing: proposal.existing ? {
+        id: proposal.existing.id,
+        title: proposal.existing.title,
+        description: proposal.existing.description,
+        due_at: proposal.existing.dueAt,
+        timezone: proposal.existing.timezone,
+        status: proposal.existing.status,
+        created_at: proposal.existing.createdAt,
+        updated_at: proposal.existing.updatedAt,
+        completed_at: proposal.existing.completedAt,
+      } : null,
+      target_status: proposal.targetStatus ?? null,
+      plan_title: proposal.planTitle ?? null,
+      tasks: (proposal.tasks ?? []).map((task) => ({
+        title: task.title, description: task.description,
+        due_at: task.dueAt, timezone: task.timezone,
+      })),
+      memory_content: proposal.memoryContent ?? null,
+    },
+  }
+  const result = await requestUserResource('actions/execute', {
+    method: 'POST', body, signal, request, type: 'action',
+  })
+  if (!result || result.status !== 'executed' || result.kind !== proposal.kind) {
+    throw new Error('The action service returned an invalid result.')
+  }
+  return result
 }
 
 export async function fetchPersonalMemories({ signal, request = authenticatedFetch } = {}) {
@@ -769,6 +856,7 @@ export async function sendChatMessage(
     const taskProposal = result.task_proposal == null ? null : normalizeTaskProposal(result.task_proposal)
     const taskEditProposal = result.task_edit_proposal == null ? null : normalizeTaskEditProposal(result.task_edit_proposal)
     const taskDeleteProposal = result.task_delete_proposal == null ? null : normalizeTaskDeleteProposal(result.task_delete_proposal)
+    const actionProposal = result.action_proposal == null ? null : normalizeActionProposal(result.action_proposal)
     return {
       response: result.response.trim(),
       sources: normalizeSources(result.sources),
@@ -777,6 +865,8 @@ export async function sendChatMessage(
       ...(result.task_edit_pending === true ? { taskEditPending: true } : {}),
       ...(taskDeleteProposal ? { taskDeleteProposal } : {}),
       ...(result.task_delete_pending === true ? { taskDeletePending: true } : {}),
+      ...(actionProposal ? { actionProposal } : {}),
+      ...(result.action_pending === true ? { actionPending: true } : {}),
       ...(Number.isInteger(result.guest_messages_remaining) && result.guest_messages_remaining >= 0
         ? { guestMessagesRemaining: result.guest_messages_remaining }
         : {}),

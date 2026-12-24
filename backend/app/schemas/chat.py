@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core import config
+from app.schemas.actions import ActionProposalResponse
 from app.schemas.tasks import TaskDeleteProposalResponse, TaskEditProposalResponse, TaskProposalResponse
 
 
@@ -38,6 +39,7 @@ class ChatHistoryTurn(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
     task_edit_pending: bool = False
     task_delete_pending: bool = False
+    action_pending: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -140,6 +142,8 @@ class ChatResponse(BaseModel):
     task_edit_pending: bool | None = None
     task_delete_proposal: TaskDeleteProposalResponse | None = None
     task_delete_pending: bool | None = None
+    action_proposal: ActionProposalResponse | None = None
+    action_pending: bool | None = None
 
 
 class ChatQuotaResponse(BaseModel):

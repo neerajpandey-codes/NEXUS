@@ -112,6 +112,27 @@ class UserWorkspaceStore:
                     "CREATE INDEX IF NOT EXISTS nexus_memory_owner_created "
                     "ON nexus_personal_memory(owner_user_id, created_at DESC, memory_id)"
                 )
+                # Phase 6 Action Engine audit: one row per confirmed action.
+                # Additive only; the unique (owner, confirmation_key) pair is
+                # what makes confirmed-action retries safely idempotent.
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS nexus_action_audit (
+                        audit_id TEXT PRIMARY KEY,
+                        owner_user_id TEXT NOT NULL,
+                        confirmation_key TEXT NOT NULL,
+                        kind TEXT NOT NULL
+                            CHECK(kind IN ('task_status', 'task_plan', 'memory_save')),
+                        summary TEXT NOT NULL,
+                        request_hash TEXT NOT NULL,
+                        result_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        UNIQUE(owner_user_id, confirmation_key)
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS nexus_action_audit_owner_created "
+                    "ON nexus_action_audit(owner_user_id, created_at DESC)"
+                )
                 connection.commit()
             self._initialized = True
 
@@ -300,6 +321,140 @@ class UserWorkspaceStore:
                 )
         return deleted == 1
 
+    def execute_action(self, user_id: str | UUID, proposal: dict) -> dict | None:
+        """Execute one user-confirmed Action Engine proposal atomically.
+
+        Ownership, expected version and payload are re-validated here, inside
+        the same transaction as the audit row. A retry with the same
+        confirmation key and identical payload replays the stored result
+        without repeating writes; the same key with a different payload is a
+        conflict. Returns None only when a task_status target does not exist
+        for this owner.
+        """
+        owner = self._owner(user_id)
+        kind = proposal["kind"]
+        safe_key = str(UUID(str(proposal["confirmation_key"])))
+        request_hash = hashlib.sha256(json.dumps(
+            proposal, sort_keys=True, separators=(",", ":"), default=str,
+        ).encode("utf-8")).hexdigest()
+        self.initialize()
+        now = _utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            prior = connection.execute(
+                "SELECT request_hash, result_json FROM nexus_action_audit "
+                "WHERE owner_user_id = ? AND confirmation_key = ?",
+                (owner, safe_key),
+            ).fetchone()
+            if prior is not None:
+                if prior["request_hash"] != request_hash:
+                    raise TaskIdempotencyConflict
+                replayed = json.loads(prior["result_json"])
+                replayed["replayed"] = True
+                return replayed
+
+            result: dict = {
+                "kind": kind,
+                "status": "executed",
+                "summary": proposal["summary"],
+                "replayed": False,
+                "task": None,
+                "tasks": [],
+                "memory": None,
+            }
+            if kind == "task_status":
+                safe_id = str(UUID(str(proposal["task_id"])))
+                existing = connection.execute(
+                    "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                    (owner, safe_id),
+                ).fetchone()
+                if existing is None:
+                    return None
+                expected = _to_utc(proposal.get("expected_updated_at"))
+                if expected is not None and existing["updated_at"] != expected:
+                    raise TaskVersionConflict
+                target = proposal["target_status"]
+                if existing["status"] != target:
+                    if target == "completed":
+                        connection.execute(
+                            "UPDATE nexus_tasks SET status = 'completed', completed_at = ?, "
+                            "updated_at = ? WHERE owner_user_id = ? AND task_id = ?",
+                            (now, now, owner, safe_id),
+                        )
+                    else:
+                        connection.execute(
+                            "UPDATE nexus_tasks SET status = 'pending', completed_at = NULL, "
+                            "updated_at = ? WHERE owner_user_id = ? AND task_id = ?",
+                            (now, owner, safe_id),
+                        )
+                row = connection.execute(
+                    "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                    (owner, safe_id),
+                ).fetchone()
+                result["task"] = self._task(row)
+            elif kind == "task_plan":
+                created = []
+                for item in proposal["tasks"]:
+                    task_id = str(uuid4())
+                    connection.execute(
+                        """INSERT INTO nexus_tasks
+                           (task_id, owner_user_id, title, description, due_at, timezone,
+                            confirmation_key, status, created_at, updated_at, completed_at)
+                           VALUES (?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?, NULL)""",
+                        (task_id, owner, item["title"], item.get("description", ""),
+                         _to_utc(item.get("due_at")), item["timezone"], now, now),
+                    )
+                    row = connection.execute(
+                        "SELECT * FROM nexus_tasks WHERE owner_user_id = ? AND task_id = ?",
+                        (owner, task_id),
+                    ).fetchone()
+                    created.append(self._task(row))
+                result["tasks"] = created
+            elif kind == "memory_save":
+                count = connection.execute(
+                    "SELECT COUNT(*) FROM nexus_personal_memory WHERE owner_user_id = ?",
+                    (owner,),
+                ).fetchone()[0]
+                if count >= self.MAX_MEMORIES_PER_USER:
+                    raise MemoryLimitReached
+                memory_id = str(uuid4())
+                connection.execute(
+                    "INSERT INTO nexus_personal_memory "
+                    "(memory_id, owner_user_id, content, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (memory_id, owner, proposal["memory_content"], now, now),
+                )
+                row = connection.execute(
+                    "SELECT * FROM nexus_personal_memory WHERE owner_user_id = ? AND memory_id = ?",
+                    (owner, memory_id),
+                ).fetchone()
+                result["memory"] = self._memory(row)
+            else:  # pragma: no cover - schema restricts kind
+                raise ValueError("Unsupported action kind.")
+
+            connection.execute(
+                "INSERT INTO nexus_action_audit "
+                "(audit_id, owner_user_id, confirmation_key, kind, summary, "
+                "request_hash, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (str(uuid4()), owner, safe_key, kind, proposal["summary"],
+                 request_hash, json.dumps(result), now),
+            )
+        return result
+
+    def list_action_audit(self, user_id: str | UUID, *, limit: int = 20) -> list[dict]:
+        owner = self._owner(user_id)
+        self.initialize()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT kind, summary, created_at FROM nexus_action_audit "
+                "WHERE owner_user_id = ? ORDER BY created_at DESC LIMIT ?",
+                (owner, max(1, min(limit, 100))),
+            ).fetchall()
+        return [
+            {"kind": row["kind"], "summary": row["summary"], "created_at": row["created_at"]}
+            for row in rows
+        ]
+
     def list_memories(self, user_id: str | UUID) -> list[dict]:
         owner = self._owner(user_id)
         self.initialize()
@@ -431,9 +586,11 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _to_utc(value: datetime | None) -> str | None:
+def _to_utc(value: datetime | str | None) -> str | None:
     if value is None:
         return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("Due dates must include a timezone offset.")
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")

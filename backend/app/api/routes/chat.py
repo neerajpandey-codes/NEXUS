@@ -57,6 +57,17 @@ from app.services.task_assistant import (
     parse_task_assistant_output,
     resolve_user_timezone,
 )
+from app.schemas.actions import ActionProposalResponse
+from app.services.action_engine import (
+    ACTION_PLAN_INSTRUCTION,
+    build_memory_proposal,
+    build_task_status_proposal,
+    is_task_plan_candidate,
+    memory_save_content,
+    parse_task_plan_output,
+    pending_action_request,
+    task_status_target,
+)
 from app.services.image_providers.ovhcloud import OVHcloudSDXLProvider
 from app.services.tavily_search import (
     TavilyNoResultsError,
@@ -303,6 +314,8 @@ def post_chat(
             task_edit_pending = False
             task_delete_proposal: TaskDeleteProposalResponse | None = None
             task_delete_pending = False
+            action_proposal: ActionProposalResponse | None = None
+            action_pending = False
 
             def call_chat(*, timeout: int, additional_instruction: str | None = None) -> str:
                 return generate_chat_reply(
@@ -342,6 +355,83 @@ def post_chat(
                 response_text = build_task_agenda_response(
                     agenda_tasks, timezone_name=agenda_timezone, now=agenda_now, scope=agenda_scope
                 )
+            elif (
+                task_status_target(request.message) is not None
+                or pending_action_request(request.history) is not None
+                or memory_save_content(request.message) is not None
+                or is_task_plan_candidate(request.message)
+            ):
+                # Phase 6 Action Engine: proposals only, never execution here.
+                pending_action = pending_action_request(request.history)
+                status_target = task_status_target(request.message) or (
+                    task_status_target(pending_action) if pending_action else None
+                )
+                memory_content = memory_save_content(request.message)
+                if status_target is not None:
+                    try:
+                        existing_tasks = workspace_store.list_tasks(current_user.user_id)
+                    except (OSError, sqlite3.Error):
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Your task list is temporarily unavailable. Please try again.",
+                        ) from None
+                    # A clarification reply names the task; the original
+                    # request carries the complete/reopen verb.
+                    reference = request.message
+                    response_text, decision, action_proposal = build_task_status_proposal(
+                        reference, existing_tasks, target_status=status_target,
+                    )
+                    if decision == "clarification" and pending_action is None:
+                        action_pending = True
+                    elif decision == "clarification":
+                        action_pending = True
+                elif memory_content is not None:
+                    response_text, action_proposal = build_memory_proposal(memory_content)
+                else:
+                    plan_timezone = request.timezone or "UTC"
+                    try:
+                        plan_now = datetime.now(resolve_user_timezone(plan_timezone))
+                    except TaskAssistantParseError:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail={
+                                "code": "invalid_task_timezone",
+                                "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
+                            },
+                        ) from None
+                    plan_started = time.monotonic()
+                    try:
+                        structured_output = call_chat(
+                            timeout=completion_timeout,
+                            additional_instruction=(
+                                ACTION_PLAN_INSTRUCTION
+                                + (f"\n\nVerified owner context: {owner_instruction}" if owner_instruction else "")
+                                + build_task_assistant_instruction(
+                                    timezone_name=plan_timezone, now=plan_now,
+                                )
+                            ),
+                        )
+                        response_text, decision, action_proposal = parse_task_plan_output(
+                            structured_output, timezone_name=plan_timezone,
+                        )
+                        if decision == "not_plan":
+                            response_text = (
+                                "I couldn't prepare a multi-task plan for your review. "
+                                "Please describe the plan steps and try again."
+                            )
+                            action_proposal = None
+                    except TaskAssistantParseError as error:
+                        logger.warning(
+                            "action_plan_parse_failed category=invalid_structured_output exception_type=%s",
+                            type(error).__name__,
+                        )
+                        if completion_timeout - (time.monotonic() - plan_started) <= 0:
+                            raise ChatProviderTimeoutError from None
+                        response_text = (
+                            "I couldn't safely prepare that plan. "
+                            "Please restate the plan steps and try again."
+                        )
+                        action_proposal = None
             elif is_task_delete_intent_candidate(request.message) or is_delete_follow_up:
                 delete_timezone = request.timezone or "UTC"
                 try:
@@ -591,6 +681,8 @@ def post_chat(
             **({"task_edit_pending": True} if task_edit_pending else {}),
             **({"task_delete_proposal": task_delete_proposal} if task_delete_proposal is not None else {}),
             **({"task_delete_pending": True} if task_delete_pending else {}),
+            **({"action_proposal": action_proposal} if action_proposal is not None else {}),
+            **({"action_pending": True} if action_pending else {}),
         )
         guest_remaining = None
         if quota_reservation is not None:

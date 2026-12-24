@@ -26,6 +26,7 @@ const normalizeMessage = (message) => {
   if (message.isError === true) normalized.isError = true
   if (message.role === 'assistant' && message.taskEditPending === true) normalized.taskEditPending = true
   if (message.role === 'assistant' && message.taskDeletePending === true) normalized.taskDeletePending = true
+  if (message.role === 'assistant' && message.actionPending === true) normalized.actionPending = true
   const sources = normalizeSources(message.sources)
   if (sources.length) normalized.sources = sources
   const proposal = message.taskProposal
@@ -99,6 +100,56 @@ const normalizeMessage = (message) => {
       status: deleteProposal.status === 'saving' ? 'pending' : deleteProposal.status,
     }
     if (typeof deleteProposal.error === 'string' && deleteProposal.error.length <= 300) normalized.taskDeleteProposal.error = deleteProposal.error
+  }
+  const actionProposal = message.actionProposal
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  if (isRecord(actionProposal)
+    && ['task_status', 'task_plan', 'memory_save'].includes(actionProposal.kind)
+    && typeof actionProposal.summary === 'string' && actionProposal.summary.trim() && actionProposal.summary.length <= 300
+    && typeof actionProposal.confirmationKey === 'string' && uuidPattern.test(actionProposal.confirmationKey)
+    && ['pending', 'saving', 'saved', 'cancelled'].includes(actionProposal.status)) {
+    const base = {
+      kind: actionProposal.kind,
+      summary: actionProposal.summary.trim(),
+      confirmationKey: actionProposal.confirmationKey,
+      status: actionProposal.status === 'saving' ? 'pending' : actionProposal.status,
+    }
+    if (typeof actionProposal.error === 'string' && actionProposal.error.length <= 300) base.error = actionProposal.error
+    if (actionProposal.kind === 'task_status'
+      && typeof actionProposal.taskId === 'string' && USER_ID_PATTERN.test(actionProposal.taskId)
+      && typeof actionProposal.expectedUpdatedAt === 'string' && Number.isFinite(Date.parse(actionProposal.expectedUpdatedAt))
+      && ['pending', 'completed'].includes(actionProposal.targetStatus)
+      && isRecord(actionProposal.existing) && actionProposal.existing.id === actionProposal.taskId
+      && typeof actionProposal.existing.title === 'string' && actionProposal.existing.title.trim()
+      && typeof actionProposal.existing.description === 'string'
+      && (actionProposal.existing.dueAt === null || typeof actionProposal.existing.dueAt === 'string' && Number.isFinite(Date.parse(actionProposal.existing.dueAt)))
+      && typeof actionProposal.existing.timezone === 'string'
+      && ['pending', 'completed'].includes(actionProposal.existing.status)
+      && typeof actionProposal.existing.createdAt === 'string' && typeof actionProposal.existing.updatedAt === 'string') {
+      normalized.actionProposal = {
+        ...base, taskId: actionProposal.taskId,
+        expectedUpdatedAt: actionProposal.expectedUpdatedAt,
+        existing: actionProposal.existing, targetStatus: actionProposal.targetStatus,
+      }
+    } else if (actionProposal.kind === 'task_plan'
+      && Array.isArray(actionProposal.tasks)
+      && actionProposal.tasks.length >= 2 && actionProposal.tasks.length <= 10
+      && actionProposal.tasks.every((task) => isRecord(task)
+        && typeof task.title === 'string' && task.title.trim() && task.title.length <= 160
+        && typeof task.description === 'string' && task.description.length <= 2_000
+        && (task.dueAt === null || typeof task.dueAt === 'string' && Number.isFinite(Date.parse(task.dueAt)))
+        && typeof task.timezone === 'string' && task.timezone.length <= 64)) {
+      normalized.actionProposal = {
+        ...base,
+        planTitle: typeof actionProposal.planTitle === 'string' && actionProposal.planTitle.trim()
+          ? actionProposal.planTitle.trim() : null,
+        tasks: actionProposal.tasks,
+      }
+    } else if (actionProposal.kind === 'memory_save'
+      && typeof actionProposal.memoryContent === 'string'
+      && actionProposal.memoryContent.trim() && actionProposal.memoryContent.length <= 500) {
+      normalized.actionProposal = { ...base, memoryContent: actionProposal.memoryContent.trim() }
+    }
   }
   return normalized
 }

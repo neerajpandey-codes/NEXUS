@@ -42,9 +42,10 @@ export const suggestedPrompts = [
 export const getConversationContext = (messages) => messages
   .filter((message) => !message.isDemo && !message.isError)
   .slice(-20)
-  .map(({ role, content, taskEditPending, taskDeletePending }) => ({
+  .map(({ role, content, taskEditPending, taskDeletePending, actionPending }) => ({
     role,
     content,
     ...(role === 'assistant' && taskEditPending === true ? { task_edit_pending: true } : {}),
     ...(role === 'assistant' && taskDeletePending === true ? { task_delete_pending: true } : {}),
+    ...(role === 'assistant' && actionPending === true ? { action_pending: true } : {}),
   }))

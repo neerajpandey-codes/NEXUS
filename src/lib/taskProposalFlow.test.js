@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cancelTaskProposal, confirmTaskDeleteProposal, confirmTaskEditProposal, confirmTaskProposal } from './taskProposalFlow.js'
+import { cancelTaskProposal, confirmActionProposal, confirmTaskDeleteProposal, confirmTaskEditProposal, confirmTaskProposal } from './taskProposalFlow.js'
 
 const proposal = {
   title: 'Practise DSA', description: '', dueAt: null, timezone: 'UTC',
@@ -190,4 +190,34 @@ test('task delete cancellation performs no API call and failure restores a retry
   assert.equal(result, false)
   assert.equal(updates.at(-1).status, 'pending')
   assert.match(updates.at(-1).error, /could not be reached/)
+})
+
+test('action confirm executes once, refreshes tasks, and cancel makes zero calls', async () => {
+  const action = {
+    kind: 'task_plan', summary: 'Exam week', planTitle: 'Exam week',
+    confirmationKey: '22222222-2222-4222-8222-222222222222', status: 'pending',
+    tasks: [
+      { title: 'Revise maths', description: '', dueAt: null, timezone: 'Asia/Kolkata' },
+      { title: 'Revise physics', description: '', dueAt: null, timezone: 'Asia/Kolkata' },
+    ],
+  }
+  const calls = []
+  const updates = []
+  const events = []
+  const result = await confirmActionProposal({
+    messageId: 'assistant-action', ownerUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    proposal: action, controllers: new Map(),
+    updateProposal: (value) => updates.push(value),
+    executeAction: async (proposal) => { calls.push(proposal); return { status: 'executed' } },
+    notifyTasksUpdated: (userId) => events.push(userId),
+  })
+  assert.equal(result, true)
+  assert.equal(calls.length, 1)
+  assert.equal(updates.at(-1).status, 'saved')
+  assert.deepEqual(events, ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'])
+  // Cancel path: no execute call at all.
+  const cancelUpdates = []
+  assert.equal(cancelTaskProposal(action, (value) => cancelUpdates.push(value)), true)
+  assert.equal(cancelUpdates[0].status, 'cancelled')
+  assert.equal(calls.length, 1)
 })

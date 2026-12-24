@@ -16,6 +16,7 @@ from app.api.routes.coding import router as coding_router
 from app.api.routes.presentations import router as presentations_router
 from app.api.routes.owner import router as owner_router
 from app.api.routes.tasks import router as tasks_router
+from app.api.routes.actions import router as actions_router
 from app.core.config import settings
 from app.core.request_body_limits import PdfRequestBodyLimitMiddleware
 from app.services.image_history import image_history_store
@@ -74,6 +75,7 @@ app.include_router(coding_router, prefix=settings.api_prefix)
 app.include_router(presentations_router, prefix=settings.api_prefix)
 app.include_router(owner_router, prefix=settings.api_prefix)
 app.include_router(tasks_router, prefix=settings.api_prefix)
+app.include_router(actions_router, prefix=settings.api_prefix)
 app.include_router(documents_router, prefix=settings.api_prefix)
 app.include_router(images_router, prefix=settings.api_prefix)
 

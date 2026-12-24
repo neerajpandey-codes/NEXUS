@@ -53,8 +53,8 @@ Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provid
 ## Roadmap
 - Phase 3D: AI task deletion — identify, clarify if ambiguous, deletion proposal, explicit confirmation, backend ownership, duplicate/retry protection. Never delete on inferred intent alone.
 - Phase 4A: In-app reminders complete and live-verified on staging 2026-12-23 (bell polls ~1/min; browser notifications permission-gated, tab-open only). Phase 4B scheduler/push: plan in `docs/NEXUS_PHASE4B_SCHEDULER_PLAN.md`, not implemented; no closed-app push claims until built and live-tested.
-- Phase 5: Voice implemented 2026-12-23 (browser Web Speech API, push-to-talk, transcript editable before send, per-response TTS, Settings toggles; Chrome/Edge full, Firefox no SpeechRecognition). Live mic test pending owner. Reuses existing AI/task workflows; text input unchanged.
-- Phase 6: Action Engine — previews, confirmation, status, safe retries, idempotency, auditability, permission boundaries. No unrestricted execution.
+- Phase 5: Voice implemented 2026-12-23 (browser Web Speech API, push-to-talk, transcript editable before send, per-response TTS, Settings toggles; Chrome/Edge full, Firefox no SpeechRecognition). Live-verified by owner on staging 2026-12-24 (mic transcript + Listen TTS). Reuses existing AI/task workflows; text input unchanged.
+- Phase 6: Action Engine implemented 2026-12-24 (inspection copy; live test pending) — preview card + explicit Confirm/Cancel, execution status, additive `nexus_action_audit`, idempotent retries, ownership/expected-version re-validated at execute. Actions: task complete/reopen, multi-task plan (2–10 tasks, one confirmation), Personal Memory save. No unrestricted execution.
 - Phase 7: Personalization — memory retrieval, context, preferences; explicit user control stays.
 - Phase 8: Reliability/performance — provider fallback, timeouts, observability, persistence.
 - Phase 9: UI/UX polish — keep design language, no novelty redesigns.
