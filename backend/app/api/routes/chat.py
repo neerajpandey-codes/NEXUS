@@ -164,12 +164,11 @@ def get_workspace_provider_status(
             configuration_status="configured",
         )
     elif settings.image_provider == "google_gemini":
-        image_configured = bool(
-            (settings.gemini_api_key or "").strip() and settings.gemini_image_model.strip()
-        )
+        # Model has a server default; only the API key gates configuration.
+        image_configured = bool((settings.gemini_api_key or "").strip().strip("'\""))
         image_status = ProviderConfiguration(
             provider_id="google_gemini",
-            model_id=settings.gemini_image_model or None,
+            model_id=(settings.gemini_image_model or "").strip().strip("'\"") or "gemini-3.1-flash-image",
             configuration_status="configured" if image_configured else "not_configured",
         )
     else:

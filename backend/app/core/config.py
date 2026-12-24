@@ -11,6 +11,22 @@ from dotenv import load_dotenv
 # Load backend/.env when present; real environment variables take precedence.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
+def _clean_env_value(value: str | None) -> str:
+    """Strip whitespace and one pair of surrounding quotes from an env value.
+
+    Render/dashboard values are sometimes pasted quoted or left blank; a blank
+    GEMINI_IMAGE_MODEL must not silently disable Gemini image fallback.
+    """
+    cleaned = (value or "").strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {"'", '"'}:
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+def _env_or_default(name: str, default: str) -> str:
+    return _clean_env_value(os.getenv(name)) or default
+
+
 LOCAL_DEVELOPMENT_ORIGINS = (
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -95,7 +111,7 @@ class Settings:
     # Owner recognition is pinned to a permanent Supabase UUID by the operator.
     # Names and emails are never used to grant owner access.
     nexus_owner_user_id: str | None = os.getenv("NEXUS_OWNER_USER_ID")
-    gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
+    gemini_api_key: str | None = field(default_factory=lambda: _clean_env_value(os.getenv("GEMINI_API_KEY")) or None)
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
     openai_api_key: str | None = os.getenv("OPENAI_API_KEY")
     openai_base_url: str = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
@@ -111,7 +127,7 @@ class Settings:
     openrouter_api_key: str | None = os.getenv("OPENROUTER_API_KEY")
     openrouter_model: str = os.getenv("OPENROUTER_MODEL", "openrouter/free").strip()
     openrouter_timeout_seconds: int = max(1, int(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "30")))
-    gemini_image_model: str = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
+    gemini_image_model: str = field(default_factory=lambda: _env_or_default("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image"))
     gemini_timeout_seconds: int = max(1, int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60")))
     gemini_retry_attempts: int = max(1, min(3, int(os.getenv("GEMINI_RETRY_ATTEMPTS", "3"))))
     gemini_retry_base_delay_seconds: float = max(
@@ -202,8 +218,8 @@ class Settings:
     image_provider: str = field(
         default_factory=lambda: os.getenv("IMAGE_PROVIDER", "ovhcloud").strip().lower()
     )
-    cloudflare_account_id: str | None = os.getenv("CLOUDFLARE_ACCOUNT_ID")
-    cloudflare_api_token: str | None = os.getenv("CLOUDFLARE_API_TOKEN")
+    cloudflare_account_id: str | None = field(default_factory=lambda: _clean_env_value(os.getenv("CLOUDFLARE_ACCOUNT_ID")) or None)
+    cloudflare_api_token: str | None = field(default_factory=lambda: _clean_env_value(os.getenv("CLOUDFLARE_API_TOKEN")) or None)
     image_generation_timeout_seconds: int = max(
         1, int(os.getenv("SDXL_TIMEOUT_SECONDS", "120"))
     )

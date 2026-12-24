@@ -380,34 +380,62 @@ def _human_wait(seconds: int | None) -> str:
 
 
 def _generate_with_fallback(prompt, *, selected_provider_id, negative_prompt, explicit_provider=True):
-    """Try selected provider, then other configured providers on limit/capacity."""
+    """Try selected provider, then other configured providers on limit/capacity.
+
+    Every skipped fallback is logged with its reason (not configured), a
+    negative prompt is dropped for providers that do not support it rather
+    than skipping them, and a fallback provider failing for any provider-side
+    reason moves on to the next one. If any provider hit its free limit and
+    none succeeded, the combined daily-limit error is surfaced.
+    """
+    options_by_id = {str(item["provider_id"]): item for item in image_provider_options()[0]}
     configured = set(configured_image_provider_ids())
-    chain = [selected_provider_id] + [
-        pid for pid in _FALLBACK_ORDER.get(selected_provider_id, [])
-        if pid in configured and (not negative_prompt or pid == "ovhcloud")
-    ]
-    last_error = None
+    chain = [selected_provider_id]
+    for pid in _FALLBACK_ORDER.get(selected_provider_id, []):
+        if pid in configured:
+            chain.append(pid)
+        else:
+            logger.warning(
+                "image_provider_fallback provider=%s fallback_provider=%s "
+                "fallback_attempted=false fallback_skipped_reason=not_configured "
+                "configuration_message=%s",
+                selected_provider_id, pid,
+                options_by_id.get(pid, {}).get("configuration_message", "not configured"),
+            )
+    errors: list[ImageGenerationError] = []
     for index, provider_id in enumerate(chain):
         options = {"timeout_seconds": settings.image_generation_timeout_seconds}
         if index or explicit_provider:
             options["provider_id"] = provider_id
-        if negative_prompt:
+        if negative_prompt and provider_id == "ovhcloud":
             options["negative_prompt"] = negative_prompt
+        elif negative_prompt:
+            logger.info(
+                "image_provider_fallback provider=%s fallback_provider=%s "
+                "negative_prompt_dropped=true reason=provider_does_not_support_negative_prompt",
+                selected_provider_id, provider_id,
+            )
         try:
             image = generate_image(prompt, **options)
         except ImageGenerationError as error:
-            last_error = error
+            errors.append(error)
             eligible = bool(getattr(error, "fallback_eligible", False)) or isinstance(
                 error, ImageGenerationDailyQuotaExhaustedError)
+            # A fallback provider failing (quota, auth, invalid image, generic
+            # provider error) must not stop the chain reaching the next one.
+            if index and not isinstance(error, UnsupportedImageGenerationFeatureError):
+                eligible = True
             if not eligible or index == len(chain) - 1:
-                if index:
-                    logger.warning(
-                        "image_provider_fallback provider=%s fallback_provider=%s "
-                        "fallback_attempted=true fallback_succeeded=false "
-                        "fallback_error_category=%s",
-                        selected_provider_id, provider_id, error.category,
-                    )
-                raise
+                logger.warning(
+                    "image_provider_fallback provider=%s fallback_provider=%s "
+                    "fallback_attempted=%s fallback_succeeded=false "
+                    "fallback_error_category=%s provider_status=%s chain_exhausted=%s",
+                    selected_provider_id, provider_id,
+                    str(index > 0).lower(), error.category,
+                    getattr(error, "provider_status", None) or "unknown",
+                    str(index == len(chain) - 1).lower(),
+                )
+                break
             codes = ",".join(str(c) for c in getattr(error, "provider_error_codes", ())) or "none"
             logger.warning(
                 "image_provider_fallback provider=%s http_status=%s "
@@ -425,7 +453,11 @@ def _generate_with_fallback(prompt, *, selected_provider_id, negative_prompt, ex
                 selected_provider_id, provider_id,
             )
         return image, provider_id
-    raise last_error  # pragma: no cover
+    rate_limits = [e for e in errors if isinstance(e, ImageGenerationRateLimitError)]
+    if rate_limits and len(chain) > 1:
+        retry = max((e.retry_after_seconds or 0) for e in rate_limits) or None
+        raise ImageGenerationRateLimitError(retry, fallback_eligible=True, provider_status=429)
+    raise errors[-1]
 
 
 

@@ -148,3 +148,26 @@ def test_generate_image_compatibility_wrapper_delegates_without_changing_result(
 
     assert result is generated
     assert result.data_url == "data:image/png;base64,cHJvdmlkZXItcmVzdWx0"
+
+
+def test_gemini_image_configured_with_key_and_blank_model(monkeypatch):
+    from dataclasses import replace
+    from app.core.config import settings as base_settings
+    blank = replace(base_settings, gemini_api_key="  'test-key'  ", gemini_image_model=' "" ')
+    monkeypatch.setattr(factory, "settings", blank)
+    providers, _ = factory.image_provider_options()
+    gemini = next(p for p in providers if p["provider_id"] == "google_gemini")
+    assert gemini["configured"] is True
+    assert gemini["model_id"] == "gemini-3.1-flash-image"
+    assert "google_gemini" in factory.configured_image_provider_ids()
+    provider = factory.create_image_provider("google_gemini")
+    assert provider.model_id == "gemini-3.1-flash-image"
+
+
+def test_blank_gemini_image_model_env_defaults(monkeypatch):
+    from app.core.config import Settings
+    monkeypatch.setenv("GEMINI_IMAGE_MODEL", "   ")
+    monkeypatch.setenv("GEMINI_API_KEY", ' "quoted-key" ')
+    fresh = Settings()
+    assert fresh.gemini_image_model == "gemini-3.1-flash-image"
+    assert fresh.gemini_api_key == "quoted-key"

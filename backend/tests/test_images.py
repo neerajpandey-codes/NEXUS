@@ -353,8 +353,9 @@ def test_failed_ovh_fallback_returns_safe_error_and_creates_no_history(caplog, m
 
     response = _post_image({"prompt": "A moonlit forest", "provider_id": "cloudflare_workers_ai"})
 
-    assert response.status_code == 502
-    assert "temporarily unavailable" in response.json()["detail"]
+    # Combined error: a provider hit its daily free limit and fallback failed.
+    assert response.status_code == 429
+    assert "free limit" in response.json()["detail"]
     assert provider_call.call_count == 2
     assert provider_call.call_args_list[0].kwargs["provider_id"] == "cloudflare_workers_ai"
     assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
@@ -462,7 +463,7 @@ def test_rate_limit_fallback_failure_releases_reservation_without_saving(monkeyp
     payload = {"prompt": "A failed fallback", "provider_id": "cloudflare_workers_ai"}
 
     response = _post_image(payload, headers={"Idempotency-Key": key})
-    assert response.status_code == 503
+    assert response.status_code == 429  # combined daily-limit error
     assert provider_call.call_count == 2
     assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
     assert _list(temporary_image_history_store, owner_user_id=USER_A) == ([], 0)
@@ -2047,3 +2048,40 @@ def test_all_providers_limited_friendly_daily_copy(monkeypatch, temporary_image_
     detail = response.json()["detail"]
     assert "daily free limit" in detail and "1440" not in detail and "86396" not in detail
     assert provider_call.call_count == 2
+
+
+def test_ovh_rate_limit_fallback_drops_negative_prompt_for_gemini(monkeypatch, temporary_image_history_store):
+    monkeypatch.setattr(images_route, "configured_image_provider_ids",
+                        lambda: ["google_gemini", "ovhcloud"])
+    monkeypatch.setattr(images_route, "get_image_provider_identity",
+                        lambda provider_id=None: (provider_id or "ovhcloud", "m"))
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        generated,
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    response = _post_image({"prompt": "Pikachu", "negative_prompt": "blurry", "provider_id": "ovhcloud"})
+    assert response.status_code == 200
+    assert provider_call.call_args_list[1].kwargs["provider_id"] == "google_gemini"
+    assert "negative_prompt" not in provider_call.call_args_list[1].kwargs
+
+
+def test_gemini_fallback_auth_failure_surfaces_combined_daily_limit(caplog, monkeypatch, temporary_image_history_store):
+    import logging
+    caplog.set_level(logging.WARNING, logger=images_route.__name__)
+    monkeypatch.setattr(images_route, "configured_image_provider_ids",
+                        lambda: ["google_gemini", "ovhcloud"])
+    monkeypatch.setattr(images_route, "get_image_provider_identity",
+                        lambda provider_id=None: (provider_id or "ovhcloud", "m"))
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        image_generation.ImageGenerationAuthenticationError(),
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    response = _post_image({"prompt": "Pikachu", "provider_id": "ovhcloud"})
+    assert response.status_code == 429
+    assert "daily free limit" in response.json()["detail"]
+    assert provider_call.call_count == 2
+    logs = " ".join(r.getMessage() for r in caplog.records)
+    assert "fallback_skipped_reason=not_configured" in logs  # cloudflare skipped, reason logged

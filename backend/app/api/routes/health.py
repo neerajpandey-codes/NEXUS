@@ -42,7 +42,6 @@ def _production_configuration_is_valid() -> bool:
         or not settings.gemini_model.strip()
         or not settings.cors_origins
         or settings.image_provider not in {"ovhcloud", "google_gemini"}
-        or settings.image_provider == "google_gemini" and not settings.gemini_image_model.strip()
     ):
         return False
     return True

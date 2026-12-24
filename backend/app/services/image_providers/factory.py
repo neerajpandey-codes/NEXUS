@@ -3,12 +3,29 @@
 from app.core.config import settings
 from app.services.image_providers.base import ImageProvider
 from app.services.image_providers.cloudflare_flux import CloudflareFlux2DevProvider
-from app.services.image_providers.gemini import GeminiImageProvider
+from app.services.image_providers.gemini import GEMINI_IMAGE_DEFAULT_MODEL, GeminiImageProvider
 from app.services.image_providers.ovhcloud import OVHcloudSDXLProvider
 
 
 class ImageProviderConfigurationError(RuntimeError):
     """Raised when IMAGE_PROVIDER does not name an implemented provider."""
+
+
+def _clean(value: object) -> str:
+    cleaned = value.strip() if isinstance(value, str) else ""
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {"'", '"'}:
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+def gemini_image_model_id() -> str:
+    """Configured Gemini image model, defaulting when env is blank/quoted-empty."""
+    return _clean(getattr(settings, "gemini_image_model", "")) or GEMINI_IMAGE_DEFAULT_MODEL
+
+
+def gemini_image_configured() -> bool:
+    """Gemini image fallback needs only the API key; model has a default."""
+    return bool(_clean(getattr(settings, "gemini_api_key", "")))
 
 
 def create_image_provider(provider_name: str | None = None) -> ImageProvider:
@@ -19,8 +36,8 @@ def create_image_provider(provider_name: str | None = None) -> ImageProvider:
         return OVHcloudSDXLProvider()
     if normalized_name == "google_gemini":
         return GeminiImageProvider(
-            api_key=settings.gemini_api_key,
-            model_id=settings.gemini_image_model,
+            api_key=_clean(settings.gemini_api_key),
+            model_id=gemini_image_model_id(),
         )
     if normalized_name == "cloudflare_workers_ai":
         return CloudflareFlux2DevProvider(
@@ -45,11 +62,11 @@ def image_provider_options() -> tuple[list[dict[str, object]], str]:
         },
         {
             "provider_id": "google_gemini",
-            "model_id": settings.gemini_image_model,
+            "model_id": gemini_image_model_id(),
             "display_name": "Google Gemini Image",
-            "configured": bool((settings.gemini_api_key or "").strip() and settings.gemini_image_model.strip()),
+            "configured": gemini_image_configured(),
             "supports_negative_prompt": False,
-            "configuration_message": "Configured on the server." if (settings.gemini_api_key or "").strip() else "Gemini image credentials are not configured on the server.",
+            "configuration_message": "Configured on the server." if gemini_image_configured() else "GEMINI_API_KEY is not configured on the server.",
         },
         {
             "provider_id": "cloudflare_workers_ai",

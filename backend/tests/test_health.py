@@ -189,7 +189,7 @@ def test_production_readiness_requires_mandatory_gemini_credentials(monkeypatch,
     assert response.json() == {"detail": "NEXUS is not ready to serve requests."}
 
 
-def test_selected_gemini_image_provider_requires_its_model_but_inactive_provider_does_not(monkeypatch, tmp_path) -> None:
+def test_blank_gemini_image_model_uses_default_and_stays_ready(monkeypatch, tmp_path) -> None:
     _use_ready_test_storage(monkeypatch, tmp_path)
     common = replace(
         settings,
@@ -214,7 +214,8 @@ def test_selected_gemini_image_provider_requires_its_model_but_inactive_provider
         "settings",
         replace(common, image_provider="google_gemini", gemini_image_model=""),
     )
-    assert _request_readiness().status_code == 503
+    # Blank GEMINI_IMAGE_MODEL falls back to the server default model.
+    assert _request_readiness().status_code == 200
 
     monkeypatch.setattr(
         health_route,

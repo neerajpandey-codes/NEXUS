@@ -113,8 +113,9 @@ class GeminiImageProvider:
     provider_id = GEMINI_IMAGE_PROVIDER_ID
 
     def __init__(self, api_key: str | None, model_id: str = GEMINI_IMAGE_DEFAULT_MODEL) -> None:
-        self._api_key = api_key.strip() if isinstance(api_key, str) else ""
-        self.model_id = model_id.strip() if isinstance(model_id, str) else ""
+        self._api_key = api_key.strip().strip("'\"") if isinstance(api_key, str) else ""
+        cleaned_model = model_id.strip().strip("'\"") if isinstance(model_id, str) else ""
+        self.model_id = cleaned_model or GEMINI_IMAGE_DEFAULT_MODEL
 
     def generate(
         self,
