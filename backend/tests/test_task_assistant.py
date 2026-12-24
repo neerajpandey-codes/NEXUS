@@ -260,8 +260,7 @@ def test_reported_dsa_request_returns_proposal_without_saving_until_confirmation
     assert response.json()["task_proposal"]["title"] == "Practise DSA"
     assert "confirm" in response.json()["response"].lower()
     assert chat_env.list_tasks(USER_A) == []
-    generator.assert_called_once()
-    assert generator.call_args.kwargs["model_selection_id"] == "google_gemini:mock-model"
+    generator.assert_not_called()  # Phase 6.1: explicit create is deterministic
 
 
 @pytest.mark.parametrize(
@@ -320,9 +319,12 @@ def test_chat_and_task_intents_use_only_the_remaining_provider_budget(
     })
 
     assert response.status_code == 200
-    generator.assert_called_once()
-    assert generator.call_args.kwargs["model_selection_id"] == "openrouter:openrouter/free"
-    assert generator.call_args.kwargs["timeout_seconds"] == expected_timeout
+    if request_kind == "create":
+        generator.assert_not_called()  # deterministic explicit create, no provider budget used
+    else:
+        generator.assert_called_once()
+        assert generator.call_args.kwargs["model_selection_id"] == "openrouter:openrouter/free"
+        assert generator.call_args.kwargs["timeout_seconds"] == expected_timeout
 
 
 def test_explicit_task_request_never_falls_back_to_false_saved_claim(chat_env, monkeypatch):
@@ -339,10 +341,10 @@ def test_explicit_task_request_never_falls_back_to_false_saved_claim(chat_env, m
 
     assert response.status_code == 200
     body = response.json()
-    assert "task_proposal" not in body
-    assert "couldn't prepare a task" in body["response"].lower()
+    # Deterministic explicit create: real proposal, no false saved claim.
+    assert body["task_proposal"]["title"] == "Practise DSA"
     assert "task logged" not in body["response"].lower()
-    assert generator.call_count == 1
+    assert generator.call_count == 0
     assert chat_env.list_tasks(USER_A) == []
 
 
@@ -360,8 +362,8 @@ def test_explicit_task_request_rejects_not_task_claim_that_says_saved(chat_env, 
     })
 
     assert response.status_code == 200
-    assert "task_proposal" not in response.json()
-    assert "couldn't prepare a task" in response.json()["response"].lower()
+    assert response.json()["task_proposal"]["title"] == "Practise DSA"
+    assert "task logged" not in response.json()["response"].lower()
     assert chat_env.list_tasks(USER_A) == []
 
 
@@ -391,8 +393,10 @@ def test_task_assistant_provider_timeout_is_safe(chat_env, monkeypatch):
     from app.services.chat_providers.base import ChatProviderTimeoutError
     monkeypatch.setattr(chat_route, "generate_chat_reply", Mock(side_effect=ChatProviderTimeoutError()))
     response = _post({"message": "Remind me to practise today at 6 PM.", "timezone": "UTC"})
-    assert response.status_code == 504
-    assert "too long" in response.json()["detail"].lower()
+    # Deterministic explicit create needs no provider, so no timeout failure.
+    assert response.status_code == 200
+    assert response.json()["task_proposal"]["title"] == "Practise"
+    assert chat_env.list_tasks(USER_A) == []
 
 
 def _add_task(store, title, *, due_at=None, timezone_name="UTC", owner=USER_A):

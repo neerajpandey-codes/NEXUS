@@ -64,6 +64,8 @@ from app.services.action_engine import (
     build_task_status_proposal,
     is_task_plan_candidate,
     memory_save_content,
+    parse_explicit_plan,
+    parse_explicit_task_create,
     parse_task_plan_output,
     pending_action_request,
     task_status_target,
@@ -317,7 +319,8 @@ def post_chat(
             action_proposal: ActionProposalResponse | None = None
             action_pending = False
 
-            def call_chat(*, timeout: int, additional_instruction: str | None = None) -> str:
+            def call_chat(*, timeout: int, additional_instruction: str | None = None,
+                          response_validator=None) -> str:
                 return generate_chat_reply(
                     request.message,
                     model_selection_id=selected_model.selection_id,
@@ -328,6 +331,7 @@ def post_chat(
                     timeout_seconds=timeout,
                     **({"additional_system_instruction": additional_instruction} if additional_instruction else {}),
                     **({"personal_memory": personal_memory} if personal_memory else {}),
+                    **({"response_validator": response_validator} if response_validator else {}),
                 )
 
             pending_delete_request = pending_task_delete_request(request.history)
@@ -399,21 +403,42 @@ def post_chat(
                                 "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
                             },
                         ) from None
+                    # Explicit lists parse deterministically first (Phase
+                    # 6.1): no model call, so no provider timeout and a
+                    # missing time defaults to 9:00 AM in the proposal.
+                    explicit_plan = parse_explicit_plan(
+                        request.message, timezone_name=plan_timezone, now=plan_now,
+                    )
                     plan_started = time.monotonic()
                     try:
-                        structured_output = call_chat(
-                            timeout=completion_timeout,
-                            additional_instruction=(
-                                ACTION_PLAN_INSTRUCTION
-                                + (f"\n\nVerified owner context: {owner_instruction}" if owner_instruction else "")
-                                + build_task_assistant_instruction(
-                                    timezone_name=plan_timezone, now=plan_now,
-                                )
-                            ),
-                        )
-                        response_text, decision, action_proposal = parse_task_plan_output(
-                            structured_output, timezone_name=plan_timezone,
-                        )
+                        if explicit_plan is not None:
+                            response_text, decision, action_proposal = explicit_plan
+                        else:
+                            # Free-form plan: model path with one retry on
+                            # provider timeout before giving up.
+                            structured_output = None
+                            for attempt in (1, 2):
+                                try:
+                                    structured_output = call_chat(
+                                        timeout=completion_timeout,
+                                        response_validator=lambda output: parse_task_plan_output(
+                                            output, timezone_name=plan_timezone, now=plan_now),
+                                        additional_instruction=(
+                                            ACTION_PLAN_INSTRUCTION
+                                            + (f"\n\nVerified owner context: {owner_instruction}" if owner_instruction else "")
+                                            + build_task_assistant_instruction(
+                                                timezone_name=plan_timezone, now=plan_now,
+                                            )
+                                        ),
+                                    )
+                                    break
+                                except ChatProviderTimeoutError:
+                                    if attempt == 2:
+                                        raise
+                                    logger.warning("action_plan_timeout_retry attempt=1")
+                            response_text, decision, action_proposal = parse_task_plan_output(
+                                structured_output, timezone_name=plan_timezone, now=plan_now,
+                            )
                         if decision == "not_plan":
                             response_text = (
                                 "I couldn't prepare a multi-task plan for your review. "
@@ -489,6 +514,9 @@ def post_chat(
                         try:
                             structured_output = call_chat(
                                 timeout=completion_timeout,
+                                response_validator=lambda output: parse_task_delete_output(
+                                    output, tasks=existing_tasks,
+                                    candidate_task_ids={str(task["id"]) for task in candidate_tasks}),
                                 additional_instruction=(
                                     TASK_DELETE_INSTRUCTION
                                     + ("\n\n" + TASK_DELETE_CONTINUATION_INSTRUCTION if is_delete_follow_up else "")
@@ -562,6 +590,9 @@ def post_chat(
                         try:
                             structured_output = call_chat(
                                 timeout=completion_timeout,
+                                response_validator=lambda output: parse_task_edit_output(
+                                    output, tasks=existing_tasks, timezone_name=edit_timezone,
+                                    candidate_task_ids={str(task["id"]) for task in candidate_tasks}),
                                 additional_instruction=(
                                     TASK_EDIT_INSTRUCTION
                                     + ("\n\n" + TASK_EDIT_CONTINUATION_INSTRUCTION if is_edit_follow_up else "")
@@ -609,8 +640,16 @@ def post_chat(
 
                 proposal_started = time.monotonic()
                 try:
-                    structured_output = call_chat(
+                    explicit_task = parse_explicit_task_create(
+                        request.message, timezone_name=timezone_name, now=local_now)
+                    if explicit_task is not None:
+                        response_text, _decision, task_proposal = explicit_task
+                        structured_output = None
+                    else:
+                        structured_output = call_chat(
                         timeout=completion_timeout,
+                        response_validator=lambda output: parse_task_assistant_output(
+                            output, timezone_name=timezone_name),
                         additional_instruction=(
                             TASK_PROPOSAL_INSTRUCTION
                             + (f"\n\nVerified owner context: {owner_instruction}" if owner_instruction else "")
@@ -618,20 +657,21 @@ def post_chat(
                                 timezone_name=timezone_name, now=local_now
                             )
                         ),
-                    )
-                    decision_text, decision, parsed_proposal = parse_task_assistant_output(
-                        structured_output, timezone_name=timezone_name
-                    )
-                    if decision == "not_task":
-                        response_text = (
-                            "I couldn't prepare a task for your review. Please try stating the task and its due date or time again."
-                            if explicit_task_request else decision_text
                         )
-                    elif decision == "clarification":
-                        response_text = decision_text
-                    else:
-                        response_text = decision_text
-                        task_proposal = parsed_proposal
+                    if structured_output is not None:
+                        decision_text, decision, parsed_proposal = parse_task_assistant_output(
+                            structured_output, timezone_name=timezone_name
+                        )
+                        if decision == "not_task":
+                            response_text = (
+                                "I couldn't prepare a task for your review. Please try stating the task and its due date or time again."
+                                if explicit_task_request else decision_text
+                            )
+                        elif decision == "clarification":
+                            response_text = decision_text
+                        else:
+                            response_text = decision_text
+                            task_proposal = parsed_proposal
                 except TaskAssistantParseError as error:
                     # Never let an explicit create request fall through to a free-form
                     # answer that could falsely claim the task was already saved.

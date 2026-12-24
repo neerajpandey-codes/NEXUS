@@ -175,3 +175,141 @@ def test_execute_rejects_malformed_proposal(workspace):
         "tasks": [{"title": "only one"}],
     }}
     assert request("POST", "/actions/execute", bad).status_code == 422
+
+
+# --- Phase 6.1: deterministic explicit-list plans + relaxed model path ---
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from app.services.action_engine import parse_explicit_plan
+
+PLAN_NOW = datetime(2026, 12, 24, 16, 40, tzinfo=ZoneInfo("Asia/Kolkata"))  # Thursday
+
+
+def test_explicit_plan_exact_live_phrase_defaults_missing_time():
+    text, decision, proposal = parse_explicit_plan(
+        "Plan my exam week: maths revision Monday 7 AM, physics Tuesday 7 AM, mock test Wednesday",
+        timezone_name="Asia/Kolkata", now=PLAN_NOW,
+    )
+    assert decision == "proposal" and proposal.plan_title == "Exam week"
+    dues = [(task.title, task.due_at) for task in proposal.tasks]
+    assert dues[0][0] == "Maths revision" and dues[0][1].strftime("%Y-%m-%d %H:%M") == "2026-12-28 07:00"
+    assert dues[1][0] == "Physics" and dues[1][1].strftime("%Y-%m-%d %H:%M") == "2026-12-29 07:00"
+    # Wednesday without a time defaults to 9:00 AM, shown in the proposal.
+    assert dues[2][0] == "Mock test" and dues[2][1].strftime("%Y-%m-%d %H:%M") == "2026-12-30 09:00"
+    assert "9:00 AM" in text
+
+
+def test_explicit_plan_exact_live_phrase_with_all_times():
+    _, decision, proposal = parse_explicit_plan(
+        "Plan my exam week: maths revision Monday 7 AM, physics Tuesday 7 AM, mock test Wednesday 7 AM",
+        timezone_name="Asia/Kolkata", now=PLAN_NOW,
+    )
+    assert decision == "proposal"
+    assert proposal.tasks[2].due_at.strftime("%Y-%m-%d %H:%M") == "2026-12-30 07:00"
+
+
+def test_explicit_plan_weekday_means_next_occurrence():
+    # Thursday 16:40 now; "Thursday 7 AM" already passed today -> next week.
+    _, _, proposal = parse_explicit_plan(
+        "Plan my week: gym Thursday 7 AM, study Friday 6 PM",
+        timezone_name="Asia/Kolkata", now=PLAN_NOW,
+    )
+    assert proposal.tasks[0].due_at.strftime("%Y-%m-%d %H:%M") == "2026-12-31 07:00"
+    assert proposal.tasks[1].due_at.strftime("%Y-%m-%d %H:%M") == "2026-12-25 18:00"
+
+
+def test_free_form_plan_is_not_explicit():
+    assert parse_explicit_plan(
+        "make a study plan for my exams next week",
+        timezone_name="Asia/Kolkata", now=PLAN_NOW,
+    ) is None
+
+
+def test_model_plan_date_without_time_defaults_instead_of_error():
+    output = json.dumps({
+        "action": "proposal", "plan_title": "Exam week",
+        "tasks": [
+            {"title": "Maths revision", "description": "", "local_date": "2026-12-28", "local_time": "07:00"},
+            {"title": "Mock test", "description": "", "local_date": "2026-12-30", "local_time": None},
+        ],
+        "clarification": None, "response": None,
+    })
+    text, decision, proposal = parse_task_plan_output(
+        output, timezone_name="Asia/Kolkata", now=PLAN_NOW)
+    assert decision == "proposal"
+    assert proposal.tasks[1].due_at.strftime("%Y-%m-%d %H:%M") == "2026-12-30 09:00"
+    assert "9:00 AM" in text
+
+
+@pytest.fixture
+def chat_plan_env(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from app.api.routes import chat as chat_route
+    from app.services.guest_chat_quota import GuestChatQuotaStore
+
+    previous = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides[get_current_user] = lambda: VerifiedUser(USER_A, False)
+    store = UserWorkspaceStore(tmp_path / "workspace.sqlite3")
+    monkeypatch.setattr(chat_route, "workspace_store", store)
+    monkeypatch.setattr(chat_route, "guest_chat_quota_store",
+                        GuestChatQuotaStore(tmp_path / "quota.sqlite3"))
+    monkeypatch.setattr(chat_route, "settings", replace(settings, gemini_api_key="test-key"))
+    yield chat_route, store
+    if previous is None:
+        app.dependency_overrides.pop(get_current_user, None)
+    else:
+        app.dependency_overrides[get_current_user] = previous
+
+
+def _post_chat(payload):
+    async def send():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            return await client.post(f"{settings.api_prefix}/chat", json=payload)
+    return asyncio.run(send())
+
+
+def test_explicit_plan_chat_makes_no_model_call(chat_plan_env, monkeypatch):
+    from unittest.mock import Mock
+
+    chat_route, store = chat_plan_env
+    generator = Mock(side_effect=AssertionError("model must not be called"))
+    monkeypatch.setattr(chat_route, "generate_chat_reply", generator)
+    response = _post_chat({
+        "message": "Plan my exam week: maths revision Monday 7 AM, physics Tuesday 7 AM, mock test Wednesday",
+        "timezone": "Asia/Kolkata",
+    })
+    assert response.status_code == 200, response.text
+    proposal = response.json()["action_proposal"]
+    assert proposal["kind"] == "task_plan" and len(proposal["tasks"]) == 3
+    assert store.list_tasks(USER_A) == []  # nothing before confirmation
+
+
+def test_free_form_plan_retries_once_on_timeout(chat_plan_env, monkeypatch):
+    from unittest.mock import Mock
+
+    from app.services.chat_providers.base import ChatProviderTimeoutError
+
+    chat_route, store = chat_plan_env
+    output = json.dumps({
+        "action": "proposal", "plan_title": "Study plan",
+        "tasks": [
+            {"title": "Revise maths", "description": "", "local_date": None, "local_time": None},
+            {"title": "Revise physics", "description": "", "local_date": None, "local_time": None},
+        ],
+        "clarification": None, "response": None,
+    })
+    generator = Mock(side_effect=[ChatProviderTimeoutError(), output])
+    monkeypatch.setattr(chat_route, "generate_chat_reply", generator)
+    response = _post_chat({
+        "message": "make a study plan for my exams next week",
+        "timezone": "Asia/Kolkata",
+    })
+    assert response.status_code == 200, response.text
+    assert generator.call_count == 2
+    assert response.json()["action_proposal"]["kind"] == "task_plan"
+    assert store.list_tasks(USER_A) == []

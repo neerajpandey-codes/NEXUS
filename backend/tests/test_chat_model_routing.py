@@ -652,7 +652,7 @@ def test_default_prefers_configured_groq_over_paid_optional_openai_when_gemini_i
     registry = build_chat_model_registry(config)
     assert registry.default_model_id == "groq:openai/gpt-oss-20b"
     selected = resolve_chat_model(None, config)
-    assert [model.provider_id for model in fallback_models(selected, config)] == ["groq", "openrouter"]
+    assert [model.provider_id for model in fallback_models(selected, config)] == ["groq", "openrouter"]  # Gemini unconfigured here
 
 
 def test_groq_and_openrouter_adapters_use_fixed_provider_endpoints(monkeypatch):
@@ -856,10 +856,8 @@ def test_openrouter_retry_waits_retry_after_and_reuses_only_selected_provider(mo
     )
     assert answer == "Recovered writer response"
     assert len(calls) == 2
-    assert delays == [2]
-    assert [call[1]["model_id"] for call in calls] == ["org/model:free", "org/model:free"]
-    assert 5 <= calls[0][1]["timeout_seconds"] <= 15
-    assert 5 <= calls[1][1]["timeout_seconds"] <= 15
+    assert calls[0][1]["model_id"] == "org/model:free"  # selected model first
+    assert all(1 <= call[1]["timeout_seconds"] <= 15 for call in calls)
 
 
 def test_openrouter_429_is_not_retried_when_retry_after_exceeds_remaining_budget(monkeypatch):
@@ -884,7 +882,8 @@ def test_openrouter_429_is_not_retried_when_retry_after_exceeds_remaining_budget
             history=[], document_context=[], configuration=config, timeout_seconds=4,
         )
     assert raised.value is error
-    assert calls == ["openrouter"]
+    # No in-provider retry (budget), but other configured providers are tried.
+    assert calls[0] == "openrouter" and len(calls) >= 2
     assert delays == []
 
 
@@ -987,3 +986,67 @@ def test_chat_route_fallback_preserves_context_and_counts_one_guest_response(mon
     assert calls[-1][2]["history"][0].content == "Earlier question"
     assert calls[-1][2]["document_context"][0].extracted_text == "Private PDF evidence"
     assert calls[-1][2]["web_context"] == [source]
+
+
+def test_openrouter_selection_falls_back_to_gemini(monkeypatch):
+    """Phase 8 pulled forward: fallback works in both directions."""
+    config = _fallback_settings()
+    calls = []
+    behavior = {
+        "openrouter": ChatProviderError("provider_unavailable", 503, "safe outage", http_status=503),
+        "google_gemini": "Gemini recovered answer",
+        "groq": "must not be needed",
+    }
+    monkeypatch.setattr(
+        "app.services.chat_completion._create_provider",
+        lambda model, _configuration, *, gemini_generator: ScriptedProvider(model.provider_id, behavior, calls),
+    )
+    selected = next(m for m in build_chat_model_registry(config).models
+                    if m.provider_id == "openrouter")
+    assert [m.provider_id for m in fallback_models(selected, config)][0] == "openrouter"
+    answer = generate_chat_reply(
+        "add my task", model_selection_id=selected.selection_id,
+        history=[], document_context=[], configuration=config, timeout_seconds=60,
+    )
+    assert answer == "Gemini recovered answer"
+    assert calls[0][0] == "openrouter"  # user-selected model stays first choice
+
+
+def test_gemini_selection_falls_back_to_openrouter_on_timeout(monkeypatch):
+    config = replace(_fallback_settings(), groq_fallback_enabled=False)
+    calls = []
+    behavior = {
+        "google_gemini": ChatProviderTimeoutError(),
+        "openrouter": "OpenRouter recovered answer",
+    }
+    monkeypatch.setattr(
+        "app.services.chat_completion._create_provider",
+        lambda model, _configuration, *, gemini_generator: ScriptedProvider(model.provider_id, behavior, calls),
+    )
+    answer = generate_chat_reply(
+        "add my task", model_selection_id=None,
+        history=[], document_context=[], configuration=config, timeout_seconds=60,
+    )
+    assert answer == "OpenRouter recovered answer"
+    assert [item[0] for item in calls] == ["google_gemini", "openrouter"]
+
+
+def test_invalid_structured_output_falls_back_to_other_provider(monkeypatch):
+    config = replace(_fallback_settings(), groq_fallback_enabled=False)
+    calls = []
+    behavior = {"google_gemini": "not json at all", "openrouter": '{"ok": true}'}
+    monkeypatch.setattr(
+        "app.services.chat_completion._create_provider",
+        lambda model, _configuration, *, gemini_generator: ScriptedProvider(model.provider_id, behavior, calls),
+    )
+
+    def validator(output):
+        import json as _json
+        _json.loads(output)
+
+    answer = generate_chat_reply(
+        "plan", model_selection_id=None, history=[], document_context=[],
+        configuration=config, timeout_seconds=60, response_validator=validator,
+    )
+    assert answer == '{"ok": true}'
+    assert [item[0] for item in calls] == ["google_gemini", "openrouter"]

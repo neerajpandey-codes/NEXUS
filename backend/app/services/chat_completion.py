@@ -67,7 +67,8 @@ def _is_retryable_provider_failure(error: Exception) -> bool:
         return False
     if error.category in {
         "rate_limited", "quota_exhausted", "provider_overloaded",
-        "provider_unavailable", "network_error",
+        "provider_unavailable", "network_error", "empty_response",
+        "provider_error", "provider_timeout", "unavailable",
     }:
         return True
     return error.provider_status in {408, 425, 429, 500, 502, 503, 504}
@@ -85,7 +86,15 @@ def generate_chat_reply(
     additional_system_instruction: str | None = None,
     personal_memory: list[str] | None = None,
     gemini_generator=generate_gemini_reply,
+    response_validator=None,
 ) -> str:
+    """Generate a reply, falling back across configured providers.
+
+    ``response_validator`` (structured task/action calls) raises on invalid
+    output; that counts as a transient provider failure, so the next
+    configured provider is tried within the same total budget. If every
+    provider fails validation, the validator's error is re-raised.
+    """
     model = resolve_chat_model(model_selection_id, configuration)
     candidates = fallback_models(model, configuration)
     total_budget = max(1, timeout_seconds or provider_timeout_seconds(model.provider_id, configuration))
@@ -114,7 +123,7 @@ def generate_chat_reply(
         provider = _create_provider(candidate, configuration, gemini_generator=gemini_generator)
         attempt_deadline = min(deadline, time.monotonic() + attempt_budget)
         try:
-            return provider.generate_reply(
+            reply = provider.generate_reply(
                 message,
                 history=history,
                 document_context=document_context,
@@ -124,6 +133,19 @@ def generate_chat_reply(
                 model_id=candidate.model_id,
                 timeout_seconds=attempt_budget,
             )
+            if response_validator is not None:
+                try:
+                    response_validator(reply)
+                except Exception as validation_error:
+                    if index + 1 >= len(candidates):
+                        raise
+                    last_retryable_error = validation_error
+                    logger.warning(
+                        "Chat provider fallback provider=%s category=invalid_structured_output",
+                        candidate.provider_id,
+                    )
+                    continue
+            return reply
         except (GeminiProviderError, GeminiTimeoutError, ChatProviderError, ChatProviderTimeoutError) as error:
             if (
                 candidate.provider_id == "openrouter"

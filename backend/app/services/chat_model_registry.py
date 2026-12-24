@@ -161,8 +161,10 @@ def fallback_models(selected: ChatModel, configuration: Settings = settings) -> 
     """Return the selected model and only later providers in the safe fallback chain.
 
     Existing OpenAI-compatible selections remain explicit and never fall through
-    to another configured provider. The fallback chain is Gemini -> Groq ->
-    OpenRouter, with each provider attempted at most once by the shared service.
+    to another configured provider. The user-selected model is always first;
+    the other configured providers follow as automatic fallback in both
+    directions (Gemini <-> OpenRouter, Phase 8 reliability pulled forward),
+    each attempted at most once by the shared service.
     """
     registry = build_chat_model_registry(configuration)
     order = ("google_gemini", "groq", "openrouter")
@@ -170,7 +172,7 @@ def fallback_models(selected: ChatModel, configuration: Settings = settings) -> 
         return (selected,)
     start = order.index(selected.provider_id)
     candidates = []
-    for provider_id in order[start:]:
+    for provider_id in order[start:] + order[:start]:
         if provider_id == "groq" and selected.provider_id != "groq" and not configuration.groq_fallback_enabled:
             continue
         if provider_id == selected.provider_id:
