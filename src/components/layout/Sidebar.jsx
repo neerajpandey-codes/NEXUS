@@ -6,9 +6,9 @@ import BackendStatusIndicator from '../ui/BackendStatusIndicator.jsx'
 export default function Sidebar({ activePage, onNavigate, backendHealth, collapsed, onToggle }) {
   return (
     <motion.aside
-      animate={{ width: collapsed ? 72 : 240 }}
+      animate={{ width: collapsed ? 64 : 216 }}
       transition={{ type: 'spring', stiffness: 260, damping: 30 }}
-      className="relative z-20 hidden shrink-0 flex-col border-r border-nexus-subtle bg-nexus-sidebar/95 px-3 py-5 backdrop-blur-xl md:flex"
+      className="relative z-20 hidden shrink-0 flex-col border-r border-nexus-subtle bg-nexus-sidebar/95 px-2.5 py-4 backdrop-blur-xl md:flex"
     >
       <div className={`mb-7 flex h-11 items-center ${collapsed ? 'justify-center' : 'gap-3 px-2'}`}>
         <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-nexus-subtle bg-nexus-elevated text-slate-200 ">

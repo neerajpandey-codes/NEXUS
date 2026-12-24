@@ -37,14 +37,14 @@ export default function Topbar({ activePage, onToggleSidebar, onNavigate, mobile
   }
 
   return (
-    <header className="relative z-10 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-nexus-subtle bg-nexus-topbar/95 px-3 backdrop-blur-xl sm:gap-4 sm:px-8">
+    <header className="relative z-10 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-nexus-subtle bg-nexus-topbar/95 px-3 backdrop-blur-xl sm:gap-4 sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <button type="button" onClick={onToggleSidebar} aria-expanded={mobileMenuOpen} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-nexus-subtle text-nexus-muted transition hover:bg-white/[0.05] hover:text-white sm:h-11 sm:w-11 md:hidden" aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'}><Command size={17} /></button>
         <div className="min-w-0"><div className="hidden items-center gap-2 text-[11px] text-slate-600 sm:flex"><span>NEXUS</span><span>/</span><span className="text-slate-400">Personal assistant</span></div><h1 className="truncate text-[15px] font-semibold tracking-tight text-nexus-text sm:mt-0.5">{activePage}</h1></div>
       </div>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-2 lg:gap-3">
-        <label className="relative hidden h-9 w-56 items-center gap-2 rounded-lg border border-nexus-subtle bg-nexus-input px-3 text-nexus-muted transition focus-within:border-nexus-cyan/45 lg:flex">
+        <label className="relative hidden h-8 w-52 items-center gap-2 rounded-lg border border-nexus-subtle bg-nexus-input px-3 text-nexus-muted transition focus-within:border-nexus-cyan/45 lg:flex">
           <Search size={15} />
           <input ref={searchRef} aria-label="Search pages" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && matches[0]) goToPage(matches[0]) }} placeholder="Search pages..." className="w-full bg-transparent text-xs text-nexus-text outline-none placeholder:text-slate-600" />
           <kbd className="shrink-0 rounded border border-nexus-subtle px-1.5 py-0.5 text-[9px] text-slate-600">Ctrl K</kbd>

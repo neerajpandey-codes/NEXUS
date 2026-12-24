@@ -32,7 +32,7 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
         <div className={`mb-1.5 flex items-center gap-2 text-[11px] font-medium ${isAssistant ? 'text-slate-300' : 'justify-end text-slate-500'}`}>
           <span>{isAssistant ? 'NEXUS' : 'You'}</span><span className="text-slate-700">{message.time ?? 'Now'}</span>
         </div>
-        <div className={`text-left text-[15px] leading-7 ${isAssistant ? message.isError ? 'rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-rose-200' : 'text-slate-200' : 'inline-block whitespace-pre-wrap rounded-3xl bg-nexus-elevated px-4 py-2.5 text-slate-100'}`}>
+        <div className={`text-left text-base leading-[1.7] ${isAssistant ? message.isError ? 'rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-rose-200' : 'text-slate-200' : 'inline-block whitespace-pre-wrap rounded-[22px] bg-nexus-elevated px-4 py-3 text-slate-100'}`}>
           {isAssistant && message.isError && <AlertCircle aria-hidden="true" size={14} className="mb-2 text-rose-300" />}
           {isAssistant ? <ChatMarkdown content={message.content} /> : message.content}
           {isAssistant && message.isError && message.retryContent && onRetry && (

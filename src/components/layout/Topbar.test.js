@@ -33,7 +33,7 @@ test('topbar compacts nonessential chrome at phone widths while keeping status a
     }),
   ))
 
-  assert.match(markup, /px-3 backdrop-blur-xl sm:gap-4 sm:px-8/)
+  assert.match(markup, /px-3 backdrop-blur-xl sm:gap-4 sm:px-6/)
   assert.match(markup, /hidden max-w-\[4\.25rem\] truncate sm:inline/)
   assert.match(markup, /aria-label="Backend connected"/)
   assert.match(markup, /aria-label="Notifications"[^>]*h-10 w-10/)

@@ -55,8 +55,8 @@ export default function ChatComposer({
   }
 
   return (
-    <form onSubmit={submit} className="rounded-[26px] border border-nexus-border bg-nexus-elevated shadow-[0_8px_30px_rgba(0,0,0,0.28)] transition-colors focus-within:border-slate-500/60">
-      <div className="p-3 sm:p-3.5">
+    <form onSubmit={submit} className="rounded-[28px] border border-nexus-border bg-nexus-elevated shadow-[0_8px_30px_rgba(0,0,0,0.28)] transition-colors focus-within:border-slate-500/60">
+      <div className="p-3 sm:p-4">
         {documents.length > 0 && <div className="mb-2" aria-label="Attached PDF documents">
           <div className="flex flex-wrap gap-2">
             {documents.map((document) => {
@@ -78,8 +78,8 @@ export default function ChatComposer({
         <label htmlFor="chat-message" className="sr-only">Message NEXUS</label>
         <textarea id="chat-message" rows={2} value={value} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => {
           if (enterToSend && event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
-        }} disabled={disabled} placeholder="Message NEXUS..." className="max-h-44 min-h-[52px] w-full resize-y border-0 bg-transparent px-2 py-1.5 text-[15px] leading-6 text-slate-100 outline-none placeholder:text-slate-500 focus:ring-0 disabled:opacity-60" />
-          <div className="flex items-center justify-between pt-1.5">
+        }} disabled={disabled} placeholder="Message NEXUS..." className="max-h-44 min-h-[64px] w-full resize-y border-0 bg-transparent px-2 py-2 text-base leading-7 text-slate-100 outline-none placeholder:text-slate-500 focus:ring-0 disabled:opacity-60" />
+          <div className="flex flex-wrap items-center gap-1 pt-1.5">
           <input ref={fileInputRef} type="file" accept=".pdf,application/pdf" className="sr-only" aria-label="Choose a PDF document" onChange={(event) => {
             const file = event.target.files?.[0]
             if (file) onUpload?.(file)
@@ -88,7 +88,7 @@ export default function ChatComposer({
           <button type="button" onClick={() => fileInputRef.current?.click()} disabled={disabled || uploading} title="Attach a PDF document" aria-label="Attach a PDF document" className="grid h-11 w-11 place-items-center rounded-lg text-slate-500 transition hover:bg-white/5 hover:text-nexus-cyan disabled:cursor-not-allowed disabled:opacity-40"><Paperclip size={16} /></button>
           <button type="button" aria-pressed={webSearchEnabled} onClick={() => onToggleWebSearch?.(!webSearchEnabled)} disabled={disabled} className={`flex min-h-11 items-center gap-2 rounded-lg border px-3 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${webSearchEnabled ? 'border-nexus-cyan/30 bg-nexus-cyan/[0.08] text-nexus-cyan' : 'border-transparent text-slate-500 hover:bg-white/5 hover:text-slate-300'}`}><Globe2 size={14} />Web search<span className={`h-1.5 w-1.5 rounded-full ${webSearchEnabled ? 'bg-nexus-cyan' : 'bg-slate-700'}`} /></button>
           {voiceInputEnabled && <button type="button" onClick={toggleVoice} disabled={disabled || voiceState === 'processing'} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop voice input' : 'Start voice input'} title={voiceSupported ? 'Speak instead of typing (push to talk)' : 'Voice input needs Chrome or Edge'} className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-40 ${voiceState === 'listening' ? 'bg-rose-400/15 text-rose-300' : 'text-slate-500 hover:bg-white/5 hover:text-nexus-cyan'}`}>{voiceState === 'listening' ? <Square size={15} /> : <Mic size={16} />}</button>}
-          <div className="flex items-center gap-3"><span className="hidden text-[9px] text-slate-600 sm:block">{enterToSend ? 'Enter to send · Shift + Enter for a new line' : 'Use the send button to send'}</span><button type="submit" aria-label="Send message" disabled={disabled || !value.trim()} className="grid h-11 w-11 place-items-center rounded-full nexus-primary-button transition disabled:cursor-not-allowed disabled:opacity-40"><ArrowUp size={18} /></button></div>
+          <div className="ml-auto flex items-center gap-3"><span className="hidden text-[9px] text-slate-600 sm:block">{enterToSend ? 'Enter to send · Shift + Enter for a new line' : 'Use the send button to send'}</span><button type="submit" aria-label="Send message" disabled={disabled || !value.trim()} className="grid h-11 w-11 place-items-center rounded-full nexus-primary-button transition disabled:cursor-not-allowed disabled:opacity-40"><ArrowUp size={18} /></button></div>
         </div>
         {uploadProgress && <p role="status" className="mt-2 px-1 text-[10px] text-nexus-cyan/80">{uploadProgress.percent < 100 ? `Uploading ${uploadProgress.filename} - ${uploadProgress.percent}%` : `Extracting text and checking scanned pages in ${uploadProgress.filename}...`}</p>}
         {uploadError && <p role="alert" className="mt-2 px-1 text-[10px] text-rose-300">{uploadError}</p>}

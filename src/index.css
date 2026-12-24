@@ -214,7 +214,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .nexus-app *::-webkit-scrollbar-thumb:hover { background: rgb(255 255 255 / 0.22); background-clip: padding-box; }
 .nexus-app *::-webkit-scrollbar-track { background: transparent; }
 .nexus-chat-scroll { scroll-behavior: smooth; overscroll-behavior: contain; }
-.nexus-markdown { font-size: 15.5px; line-height: 1.75; }
+.nexus-markdown { font-size: 16px; line-height: 1.7; }
 .nexus-markdown p { margin: 0 0 0.85em; }
 .nexus-markdown p:last-child { margin-bottom: 0; }
 .nexus-markdown pre { border-radius: 0.75rem; }
+
+/* Phase 9 final design: large chat surface, side rails */
+.nexus-chat-column { width: 100%; max-width: 880px; margin-inline: auto; }
+.nexus-rail { scrollbar-gutter: stable; }
+@media (max-width: 1279px) { .nexus-rail-desktop { display: none; } }

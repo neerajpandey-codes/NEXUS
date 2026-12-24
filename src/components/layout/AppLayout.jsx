@@ -24,13 +24,13 @@ export default function AppLayout({ activePage, onNavigate, children }) {
   }
 
   return (
-    <div data-appearance={preferences.appearance} data-compact={preferences.general.compact} style={{ '--nexus-sidebar-width': collapsed ? '72px' : '240px' }} className="nexus-app relative flex h-dvh min-h-[480px] overflow-hidden bg-nexus-background text-nexus-text">
+    <div data-appearance={preferences.appearance} data-compact={preferences.general.compact} style={{ '--nexus-sidebar-width': collapsed ? '64px' : '216px' }} className="nexus-app relative flex h-dvh min-h-[480px] overflow-hidden bg-nexus-background text-nexus-text">
       <Sidebar activePage={activePage === 'Account' ? 'Settings' : activePage} onNavigate={navigate} backendHealth={backendHealth} collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} />
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <Topbar activePage={activePage} onNavigate={navigate} backendHealth={backendHealth} mobileMenuOpen={mobileMenuOpen} onToggleSidebar={() => setMobileMenuOpen((value) => !value)} />
-        <main tabIndex={-1} data-modal-focus-fallback className={activePage === 'AI Assistant' ? 'relative min-h-0 min-w-0 flex-1 overflow-hidden' : 'relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-5 sm:px-8 sm:pb-24 sm:pt-6 md:pb-8'}>
+        <main tabIndex={-1} data-modal-focus-fallback className={activePage === 'AI Assistant' ? 'relative min-h-0 min-w-0 flex-1 overflow-hidden' : 'relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-5 sm:px-7 sm:pb-24 sm:pt-6 md:pb-10'}>
           <AnimatePresence mode="wait">
-            <motion.div key={activePage} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={pageTransition} className={activePage === 'AI Assistant' ? 'h-full w-full' : 'mx-auto w-full max-w-[1200px]'}>
+            <motion.div key={activePage} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={pageTransition} className={activePage === 'AI Assistant' ? 'h-full w-full' : 'mx-auto w-full max-w-[1240px]'}>
               {children}
             </motion.div>
           </AnimatePresence>

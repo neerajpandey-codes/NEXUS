@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { History, Sparkles } from 'lucide-react'
+import { Cpu, PanelLeft, PanelRight, Sparkles, X } from 'lucide-react'
 import { getConversationContext, initialConversations } from '../../data/chatData.js'
 import ChatHistoryPanel from './ChatHistoryPanel.jsx'
 import ChatMessage from './ChatMessage.jsx'
@@ -94,6 +94,9 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
   const [activeId, setActiveId] = useState(initialChatStateRef.current.activeId)
   const [typingId, setTypingId] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyRailOpen, setHistoryRailOpen] = useState(true)
+  const [modelRailOpen, setModelRailOpen] = useState(true)
+  const [modelDrawerOpen, setModelDrawerOpen] = useState(false)
   const historyDialogRef = useModalFocus({ active: historyOpen, onEscape: () => setHistoryOpen(false) })
   const [uploadProgress, setUploadProgress] = useState(null)
   const [uploadError, setUploadError] = useState('')
@@ -639,42 +642,76 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
     onLaunchConsumed?.(launchRequest.id)
   }, [launchRequest?.id, activeConversation?.id, modelsLoading])
 
+  const isWideViewport = () => typeof window !== 'undefined' && window.innerWidth >= 1280
+  const toggleHistory = () => { if (isWideViewport()) setHistoryRailOpen((open) => !open); else setHistoryOpen((open) => !open) }
+  const toggleModelPanel = () => { if (isWideViewport()) setModelRailOpen((open) => !open); else setModelDrawerOpen((open) => !open) }
+  const activeProvider = modelRegistry?.providers?.find((provider) => provider.providerId === activeModel?.providerId)
+  const providerStatusText = modelsLoading ? 'Loading provider status…'
+    : activeProvider?.lastStatus === 'ok' ? `Last known: worked${activeProvider.lastLatencyMs != null ? ` in ${(activeProvider.lastLatencyMs / 1000).toFixed(1)}s` : ''}${activeProvider.lastFallbackUsed ? ' (via fallback)' : ''}`
+    : activeProvider?.lastStatus === 'error' ? `Last known: failed (${String(activeProvider.lastCategory || 'unavailable').replaceAll('_', ' ')})`
+    : 'Last known: not used yet since server start'
+  const personalization = preferences.personalization ?? {}
+  const renderModelPanel = (suffix) => (
+    <div className="nexus-rail flex h-full min-h-0 flex-col overflow-y-auto px-4 py-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100"><Cpu size={15} className="text-nexus-cyan" />Model</h2>
+        {suffix === 'drawer' && <button type="button" onClick={() => setModelDrawerOpen(false)} aria-label="Close model panel" className="grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white"><X size={16} /></button>}
+      </div>
+      <label htmlFor={`chat-model-${suffix}`} className="mt-4 block text-xs font-medium text-slate-400">Chat model</label>
+      <select id={`chat-model-${suffix}`} aria-label="Chat model" value={activeModelId ?? ''} disabled={modelsLoading || !configuredModels.length} onChange={(event) => {
+        const value = event.target.value
+        setPreferences((current) => ({ ...current, general: { ...current.general, chatModelId: value || null } }))
+        setLaunchNotice('')
+      }} className="mt-1.5 min-h-11 w-full rounded-xl border border-nexus-subtle bg-nexus-input px-3 text-sm text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:text-slate-600">
+        {!activeModelId && <option value="">{modelsLoading ? 'Loading model registry…' : configuredModels.length ? 'Select a configured model' : 'No configured model available'}</option>}
+        {configuredModels.map((model) => <option key={model.selectionId} value={model.selectionId}>{model.displayName} · {model.providerName}</option>)}
+      </select>
+      {modelsLoading && <p role="status" className="mt-2 text-xs text-slate-500">Loading models…</p>}
+      {!modelsLoading && modelSnapshot?.error && <p role="alert" className="mt-2 text-xs text-rose-300">{modelSnapshot.error}</p>}
+      <div className="mt-4 rounded-xl border border-nexus-subtle bg-white/[0.02] p-3">
+        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-slate-500">Provider status</p>
+        <p className="mt-1.5 flex items-center gap-2 text-[13px] text-slate-300"><span className={`h-2 w-2 shrink-0 rounded-full ${activeProvider?.lastStatus === 'ok' ? 'bg-emerald-400' : activeProvider?.lastStatus === 'error' ? 'bg-rose-400' : 'bg-slate-600'}`} />{activeModel ? `${activeModel.providerName} · ${providerStatusText}` : 'No model selected'}</p>
+        <p className="mt-1 text-[11px] leading-4 text-slate-600">Configured on the server. Status comes from real requests, not a live probe. If a provider fails, NEXUS falls back automatically.</p>
+      </div>
+      <div className="mt-3 rounded-xl border border-nexus-subtle bg-white/[0.02] p-3">
+        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-slate-500">Personalization</p>
+        <dl className="mt-2 space-y-1.5 text-[13px]">
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Style</dt><dd className="capitalize text-slate-200">{personalization.responseStyle ?? 'balanced'}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Language</dt><dd className="capitalize text-slate-200">{personalization.language ?? 'english'}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Focus hours</dt><dd className="text-slate-200">{String(personalization.focusStartHour ?? 7).padStart(2, '0')}:00–{String(personalization.focusEndHour ?? 10).padStart(2, '0')}:00</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Voice</dt><dd className="text-slate-200">{preferences.voice?.inputEnabled !== false ? 'Input on' : 'Input off'} · {preferences.voice?.outputEnabled !== false ? 'Listen on' : 'Listen off'}</dd></div>
+        </dl>
+        <p className="mt-2 text-[11px] leading-4 text-slate-600">Change these in Settings → Personalization.</p>
+      </div>
+      <p className="mt-auto pt-4 text-[11px] leading-4 text-slate-600">Nothing executes without your confirmation. Task and memory changes always show a preview first.</p>
+    </div>
+  )
+
   return (
     <section className="relative flex h-full min-h-0 w-full min-w-0 overflow-hidden">
-      <div className="hidden w-[248px] shrink-0 border-r border-nexus-subtle bg-nexus-sidebar/60 lg:block">
+      {historyRailOpen && <div className="nexus-rail-desktop hidden w-[260px] shrink-0 border-r border-nexus-subtle bg-nexus-sidebar xl:block">
         <ChatHistoryPanel conversations={conversations} activeId={activeId} onSelect={selectConversation} onNewChat={startNewChat} onRename={renameChat} onDelete={deleteChat} />
-      </div>
+      </div>}
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-nexus-background">
-        <header className="flex h-[58px] shrink-0 items-center justify-between border-b border-nexus-subtle px-3 sm:px-5">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-nexus-subtle px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <button type="button" onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen} aria-label={historyOpen ? 'Close chat history' : 'Open chat history'} className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-nexus-subtle text-slate-500 transition hover:bg-white/[0.05] hover:text-white lg:hidden"><History size={16} /></button>
+            <button type="button" onClick={toggleHistory} aria-expanded={historyRailOpen || historyOpen} aria-label="Toggle chat history" title="Chat history" className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-slate-500 transition hover:bg-white/[0.05] hover:text-white"><PanelLeft size={17} /></button>
             <div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-nexus-cyan/15 bg-nexus-cyan/[0.07] text-nexus-cyan"><Sparkles size={13} /></div>
             <div className="min-w-0"><h1 className="truncate text-sm font-medium text-slate-100">{activeConversation?.title ?? 'New conversation'}</h1><p className="mt-0.5 truncate text-[11px] text-slate-500">NEXUS assistant · {activeModel ? `${activeModel.displayName} (${activeModel.providerName})` : 'model unavailable'}</p></div>
           </div>
-          <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/10 bg-emerald-400/[0.04] px-2 py-1 text-[9px] text-emerald-300/80 sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Ready</span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/10 bg-emerald-400/[0.04] px-2 py-1 text-[10px] text-emerald-300/80 md:flex"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Ready</span>
+            <button type="button" onClick={toggleModelPanel} aria-expanded={modelRailOpen || modelDrawerOpen} aria-label="Toggle model panel" title="Model and personalization" className="flex min-h-10 items-center gap-2 rounded-lg border border-nexus-subtle px-2.5 text-xs text-slate-400 transition hover:bg-white/[0.05] hover:text-white"><PanelRight size={16} /><span className="hidden max-w-36 truncate sm:inline">{activeModel?.displayName ?? 'Model'}</span></button>
+          </div>
         </header>
 
-        <label className="flex min-w-0 flex-wrap items-center gap-2 border-b border-nexus-subtle px-4 py-2 text-[11px] text-slate-500 sm:justify-end sm:px-5">
-          <span className="shrink-0">Chat model</span>
-          <select aria-label="Chat model" value={activeModelId ?? ''} disabled={modelsLoading || !configuredModels.length} onChange={(event) => {
-            const value = event.target.value
-            setPreferences((current) => ({ ...current, general: { ...current.general, chatModelId: value || null } }))
-            setLaunchNotice('')
-          }} className="min-h-10 min-w-0 max-w-full flex-1 rounded-lg border border-nexus-subtle bg-nexus-input px-2 text-xs text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:text-slate-600 sm:flex-initial sm:min-w-56">
-            {!activeModelId && <option value="">{modelsLoading ? 'Loading model registry…' : configuredModels.length ? 'Select a configured model' : 'No configured model available'}</option>}
-            {configuredModels.map((model) => <option key={model.selectionId} value={model.selectionId}>{model.displayName} · {model.providerName}</option>)}
-          </select>
-          {modelsLoading && <span role="status">Loading models…</span>}
-          {!modelsLoading && modelSnapshot?.error && <span role="alert" className="text-rose-300">{modelSnapshot.error}</span>}
-          {!modelsLoading && modelRegistry && !modelSnapshot.error && <span className="hidden text-slate-600 lg:inline">{activeModel ? 'Configured · availability not live-verified' : 'Choose a configured model'}</span>}
-        </label>
 
         {launchNotice && <p role="alert" className="border-b border-amber-300/10 bg-amber-300/[0.035] px-4 py-2 text-center text-xs text-amber-200/80">{launchNotice}</p>}
 
         <div className="min-h-0 flex-1 nexus-chat-scroll overflow-y-auto px-4 sm:px-6">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={activeId} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }} className={`mx-auto flex w-full max-w-[880px] flex-col gap-7 ${messages.length ? 'py-5 sm:py-7' : 'h-full'}`}>
+            <motion.div key={activeId} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }} className={`nexus-chat-column flex flex-col gap-8 ${messages.length ? 'py-6 sm:py-8' : 'h-full'}`}>
               {messages.length === 0 ? (
                 <ChatEmptyState onSuggest={sendMessage} />
               ) : (
@@ -703,8 +740,8 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
           </AnimatePresence>
         </div>
 
-        <div className="shrink-0 bg-nexus-background px-3 pb-4 pt-2 sm:px-5 sm:pb-5">
-          <div className="mx-auto w-full max-w-[880px]">
+        <div className="shrink-0 bg-nexus-background px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 sm:px-5 sm:pb-5">
+          <div className="nexus-chat-column">
             {isAnonymous && guestQuota && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">{guestQuota.remaining} of {guestQuota.limit} guest messages remaining</p>}
             {isAnonymous && quotaLoadError && <p role="status" className="mb-2 text-center text-[10px] text-slate-500">Guest message availability could not be loaded. Chat remains available.</p>}
             {isAnonymous && quotaBusy && !quotaExhausted && <p role="status" className="mb-2 text-center text-[10px] text-amber-200/80">All available guest message slots are processing. Please try again shortly.</p>}
@@ -716,12 +753,22 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
         </div>
       </div>
 
+      {modelRailOpen && <aside aria-label="Model and personalization" className="nexus-rail-desktop hidden w-[272px] shrink-0 border-l border-nexus-subtle bg-nexus-sidebar xl:block">
+        {renderModelPanel('rail')}
+      </aside>}
+
       <AnimatePresence>
         {historyOpen && <>
-          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-0 z-40 bg-black/60 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setHistoryOpen(false)} />
-          <motion.div ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Chat history" tabIndex={-1} initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 left-0 z-50 w-[min(290px,calc(100vw-2rem))] bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl lg:hidden">
+          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-0 z-40 bg-black/60 xl:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setHistoryOpen(false)} />
+          <motion.div ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Chat history" tabIndex={-1} initial={{ x: -290 }} animate={{ x: 0 }} exit={{ x: -290 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 left-0 z-50 w-[min(290px,calc(100vw-2rem))] bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl xl:hidden">
             <ChatHistoryPanel mobile conversations={conversations} activeId={activeId} onSelect={selectConversation} onNewChat={startNewChat} onClose={() => setHistoryOpen(false)} onRename={renameChat} onDelete={deleteChat} />
           </motion.div>
+        </>}
+        {modelDrawerOpen && <>
+          <motion.div aria-hidden="true" data-modal-backdrop className="fixed inset-0 z-40 bg-black/60 xl:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setModelDrawerOpen(false)} />
+          <motion.aside role="dialog" aria-modal="true" aria-label="Model and personalization" initial={{ x: 300 }} animate={{ x: 0 }} exit={{ x: 300 }} transition={{ type: 'spring', stiffness: 320, damping: 34 }} className="fixed inset-y-0 right-0 z-50 w-[min(300px,calc(100vw-2rem))] bg-nexus-sidebar pb-[env(safe-area-inset-bottom)] shadow-2xl xl:hidden">
+            {renderModelPanel('drawer')}
+          </motion.aside>
         </>}
       </AnimatePresence>
     </section>
