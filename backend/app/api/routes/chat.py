@@ -327,8 +327,14 @@ def post_chat(
                 )
 
         try:
+            # Total budget must cover selected + fallback even when the
+            # selected provider's own timeout is short (OpenRouter 30s
+            # left Gemini fallback only ~12s; every reply timed out and
+            # needed a manual Retry, live 2026-12-24). Bounded 60-90s.
             completion_timeout = max(
-                1, provider_timeout - (search_timeout_seconds if request.web_search else 0)
+                1,
+                min(90, max(60, provider_timeout))
+                - (search_timeout_seconds if request.web_search else 0),
             )
             response_text = None
             task_proposal: TaskProposalResponse | None = None

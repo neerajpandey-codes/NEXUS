@@ -99,7 +99,7 @@ def numbered_schedule_items(message: str) -> list[str]:
     instruction clause is not part of the last title.
     """
     text = " " + " ".join(str(message).split()) + " "
-    matches = list(re.finditer(r"(?:^|\s)(\d{1,2})\s*[-.)]\s*", text))
+    matches = list(re.finditer(r"(?:^|[\s,;])(\d{1,2})\s*[-.)]\s*", text))
     if len(matches) < 2:
         return []
     items: list[str] = []
@@ -108,7 +108,8 @@ def numbered_schedule_items(message: str) -> list[str]:
         chunk = text[match.end():end]
         chunk = re.split(
             r"\b(?:make\s+sure|create\s+(?:these|them|all)|add\s+(?:these|them)"
-            r"|same\s+time|for\s+(?:the\s+)?same\s+time)\b",
+            r"|same\s+time|for\s+(?:the\s+)?same\s+time"
+            r"|(?:the\s+)?time\s+(?:is|should\s+be)|for\s+every\s+task)\b",
             chunk, flags=re.I)[0]
         title = " ".join(chunk.split()).strip(" -–—:;,.")
         if title:
@@ -155,7 +156,15 @@ _CONFIRMATION_RE = re.compile(
     r"create\s+(?:them|these|it|all)(?:\s+in\s+(?:my\s+)?tasks?)?|"
     r"save\s+(?:them|these|it|all)|add\s+(?:them|these|it|all)"
     r"(?:\s+in\s+(?:my\s+)?tasks?)?|do\s+it|go\s+ahead)"
-    r"\s*[.!]*\s*$", re.I)
+    r"\s*[.!]*\s*$"
+    # Round-2 live transcript follow-ups: only acted on when a pending
+    # schedule request exists in history (route checks), so broader
+    # phrasing here cannot hijack unrelated chat.
+    r"|^\s*(?:yes|yeah|ok|okay|haan)\b[^.!?]*\b(?:correct|create|confirm|save|add)\b[^.!?]*[.!]?\s*$"
+    r"|^\s*(?:please\s+)?re-?send\b[^.!?]*\bproposal\b[^.!?]*[.!]?\s*$"
+    r"|^\s*(?:the\s+)?dates?\s+(?:are|is)\b[^.!?]*[.!]?\s*$"
+    r"|^\s*[^.!?]*\bcreate\s+(?:these|them|the)\s+tasks?\b[^.!?]*[.!]?\s*$",
+    re.I)
 
 
 def is_schedule_confirmation(message: str) -> bool:

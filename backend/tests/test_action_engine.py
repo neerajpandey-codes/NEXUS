@@ -402,3 +402,42 @@ def test_typed_confirm_rebuilds_proposal_not_saved_claim(chat_plan_env, monkeypa
         assert len(body["action_proposal"]["tasks"]) == 4
         assert "Nothing was saved" in body["response"]
     assert store.list_tasks(USER_A) == []  # typed words save nothing
+
+
+def test_round2_comma_numbered_day_task_and_followups(chat_plan_env, monkeypatch):
+    """Exact owner transcript 2026-12-24 round 2: comma numbered list,
+    then dates/yes/re-send/confirm follow-ups must rebuild a real card,
+    never a false "tasks created" claim, with no model call."""
+    from unittest.mock import Mock
+
+    chat_route, store = chat_plan_env
+    generator = Mock(side_effect=AssertionError("model must not be called"))
+    monkeypatch.setattr(chat_route, "generate_chat_reply", generator)
+    original = ("make a 3 day task for me named as 1.recursion,2.dsa,"
+                "3.museai the time is 7 pm for every task")
+    response = _post_chat({"message": original, "timezone": "Asia/Kolkata"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    tasks = body["action_proposal"]["tasks"]
+    assert [t["title"] for t in tasks] == ["Recursion", "Dsa", "Museai"]
+    assert tasks[0]["due_at"].startswith("2026-12-25T19:00") or "T13:30" in tasks[0]["due_at"]
+    assert "Nothing has" in body["response"] or "nothing has" in body["response"]
+    history = [{"role": "user", "content": original},
+               {"role": "assistant", "content": "Which dates?"}]
+    for follow_up in (
+        "dates are 25,26,27 , make discription by yourself, no",
+        "yes these tasks are correct create them",
+        "re-send the proposal to me",
+        "yes confirm create these tasks",
+    ):
+        response = _post_chat({
+            "message": follow_up, "timezone": "Asia/Kolkata",
+            "history": history,
+        })
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["action_proposal"]["kind"] == "task_plan", follow_up
+        assert len(body["action_proposal"]["tasks"]) == 3
+        assert "created" not in body["response"].lower().replace(
+            "before i create them", "")
+    assert store.list_tasks(USER_A) == []

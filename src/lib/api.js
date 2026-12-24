@@ -803,7 +803,7 @@ export class GuestChatQuotaError extends Error {
 
 export async function sendChatMessage(
   message,
-  { history = [], documentContext = [], webSearch = false, modelId = null, timezone = null, preferences = null, signal, timeoutMs = 70_000 } = {},
+  { history = [], documentContext = [], webSearch = false, modelId = null, timezone = null, preferences = null, signal, timeoutMs = 95_000 } = {},
 ) {
   assertApiConfigured()
   const controller = new AbortController()
@@ -919,7 +919,7 @@ export async function sendChatMessage(
 
 export async function sendCodingAssistantRequest(
   input,
-  { modelId = null, signal, timeoutMs = 70_000, request = authenticatedFetch } = {},
+  { modelId = null, signal, timeoutMs = 95_000, request = authenticatedFetch } = {},
 ) {
   assertApiConfigured()
   const validated = validateCodingAssistantInput(input)
@@ -1194,7 +1194,7 @@ export async function getImageProviderRegistry({ signal } = {}) {
   }
 }
 
-export async function generateImageVariations(sourceImageId, { signal, timeoutMs = 70_000 } = {}) {
+export async function generateImageVariations(sourceImageId, { signal, timeoutMs = 95_000 } = {}) {
   assertApiConfigured()
   if (!imageIdPattern.test(sourceImageId)) throw new Error('Invalid source image identifier.')
   const controller = new AbortController()
@@ -1252,7 +1252,7 @@ export async function generateImageVariations(sourceImageId, { signal, timeoutMs
   }
 }
 
-export async function enhanceImagePrompt(prompt, { signal, timeoutMs = 70_000, negativePrompt = '' } = {}) {
+export async function enhanceImagePrompt(prompt, { signal, timeoutMs = 95_000, negativePrompt = '' } = {}) {
   assertApiConfigured()
   const validation = validateImagePrompt(prompt)
   if (!validation.valid) throw new Error(validation.error)

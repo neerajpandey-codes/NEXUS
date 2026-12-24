@@ -312,8 +312,8 @@ def test_reported_dsa_request_returns_proposal_without_saving_until_confirmation
 @pytest.mark.parametrize(
     ("request_kind", "web_search", "expected_timeout"),
     [
-        ("chat", False, 30), ("create", False, 30), ("edit", False, 30),
-        ("chat", True, 23), ("create", True, 23), ("edit", True, 23),
+        ("chat", False, 60), ("create", False, 30), ("edit", False, 60),
+        ("chat", True, 53), ("create", True, 23), ("edit", True, 53),
     ],
 )
 def test_chat_and_task_intents_use_only_the_remaining_provider_budget(

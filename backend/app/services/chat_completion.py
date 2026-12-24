@@ -133,7 +133,7 @@ def _is_retryable_provider_failure(error: Exception) -> bool:
     return error.provider_status in {408, 425, 429, 500, 502, 503, 504}
 
 
-def generate_chat_reply(
+def _generate_chat_reply_once(
     message: str,
     *,
     model_selection_id: str | None,
@@ -298,3 +298,22 @@ def generate_chat_reply(
             )
 
     raise ChatProviderTimeoutError from last_retryable_error
+
+
+# One bounded server-side auto-retry on timeout: live 2026-12-24 every
+# reply first showed a timeout error card and only succeeded after the
+# user tapped Retry. The retry gets a fresh short budget (selected +
+# fallback split inside) instead of surfacing the error immediately.
+AUTO_RETRY_TIMEOUT_BUDGET_SECONDS = 25
+
+
+def generate_chat_reply(message: str, **kwargs) -> str:
+    try:
+        return _generate_chat_reply_once(message, **kwargs)
+    except ChatProviderTimeoutError:
+        if (kwargs.get("timeout_seconds") or 0) < 30:
+            raise
+        logger.warning("chat_provider_auto_retry category=timeout")
+        retry_kwargs = dict(kwargs)
+        retry_kwargs["timeout_seconds"] = AUTO_RETRY_TIMEOUT_BUDGET_SECONDS
+        return _generate_chat_reply_once(message, **retry_kwargs)

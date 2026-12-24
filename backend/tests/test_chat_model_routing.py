@@ -1092,3 +1092,32 @@ def test_invalid_structured_output_falls_back_to_other_provider(monkeypatch):
     )
     assert answer == '{"ok": true}'
     assert [item[0] for item in calls] == ["google_gemini", "openrouter"]
+
+
+def test_timeout_auto_retries_once_server_side(monkeypatch):
+    """Live 2026-12-24: every reply timed out first, manual Retry worked.
+    Server now retries once with a bounded budget before erroring."""
+    config = _fallback_settings()
+    calls = []
+
+    class FlakyProvider:
+        def __init__(self, provider_id):
+            self.provider_id = provider_id
+
+        def generate_reply(self, message, **kwargs):
+            calls.append((self.provider_id, kwargs.get("timeout_seconds")))
+            # First round: every provider times out. Retry round: answer.
+            if len(calls) <= 3:
+                raise ChatProviderTimeoutError()
+            return "Recovered on auto-retry"
+
+    monkeypatch.setattr(
+        "app.services.chat_completion._create_provider",
+        lambda model, _configuration, *, gemini_generator: FlakyProvider(model.provider_id),
+    )
+    result = generate_chat_reply(
+        "question", model_selection_id=None, history=[], document_context=[],
+        configuration=config, timeout_seconds=60,
+    )
+    assert result == "Recovered on auto-retry"
+    assert len(calls) == 4  # 3 timeouts + 1 retry success
