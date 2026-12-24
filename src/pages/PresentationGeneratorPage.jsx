@@ -23,7 +23,7 @@ function PresentationPreview({ presentation, onDownload }) {
   return <section aria-label="Presentation preview" className="space-y-4">
     <header className="flex flex-col gap-3 rounded-2xl border border-nexus-cyan/15 bg-nexus-panel/80 p-4 shadow-glass sm:flex-row sm:items-center sm:justify-between sm:p-6">
       <div className="min-w-0"><div className="mb-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-nexus-cyan"><Presentation size={14} /> PowerPoint ready</div><h3 className="break-words text-xl font-semibold text-white">{presentation.title}</h3>{presentation.subtitle && <p className="mt-1 text-sm text-slate-400">{presentation.subtitle}</p>}</div>
-      <button type="button" onClick={onDownload} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-nexus-purple to-indigo-500 px-4 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60"><Download size={16} />Download .pptx</button>
+      <button type="button" onClick={onDownload} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-slate-200 to-slate-200 px-4 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60"><Download size={16} />Download .pptx</button>
     </header>
     <div className="grid gap-3 lg:grid-cols-2">
       {presentation.slides.map((slide, index) => <article key={`${index}-${slide.title}`} className="min-w-0 rounded-2xl border border-nexus-subtle bg-nexus-panel/75 p-4 shadow-glass sm:p-5">
@@ -201,7 +201,7 @@ export default function PresentationGeneratorPage({ onNavigate }) {
       {error && <p role="alert" className="mt-4 rounded-lg border border-rose-300/15 bg-rose-400/[0.05] px-3 py-2 text-xs leading-5 text-rose-200">{error}</p>}
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-nexus-subtle pt-4">
         <button type="button" className={buttonClass} onClick={clear} disabled={busy}><Trash2 size={15} />Clear</button>
-        <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-nexus-purple to-indigo-500 px-5 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || quotaExhausted || modelState.loading || !activeModel || (inputMode === 'topic' ? !topic.trim() : !file)}>
+        <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-slate-200 to-slate-200 px-5 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || quotaExhausted || modelState.loading || !activeModel || (inputMode === 'topic' ? !topic.trim() : !file)}>
           {busy ? <><LoaderCircle size={16} className="animate-spin" />{phase === 'extracting' ? 'Reading PDF…' : 'Building slides…'}</> : <><Sparkles size={16} />Generate presentation</>}
         </button>
       </div>

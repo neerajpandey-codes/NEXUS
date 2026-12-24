@@ -25,15 +25,15 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
 
   return (
     <motion.article initial={{ opacity: 0, y: 10, scale: 0.99 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.24 }} className={`flex gap-3 ${isAssistant ? 'items-start' : 'flex-row-reverse items-start'}`}>
-      <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl border ${isAssistant ? 'border-nexus-cyan/15 bg-nexus-cyan/[0.08] text-nexus-cyan' : 'border-nexus-purple/20 bg-nexus-purple/[0.14] text-purple-200'}`}>
+      <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl border ${isAssistant ? 'border-nexus-subtle bg-nexus-elevated text-slate-300' : 'border-nexus-subtle bg-nexus-elevated text-slate-300'}`}>
         {isAssistant ? <Command size={15} /> : <span className="text-[10px] font-semibold">AM</span>}
       </span>
-      <div className={`group max-w-[88%] sm:max-w-[78%] ${isAssistant ? '' : 'text-right'}`}>
-        <div className={`mb-1.5 flex items-center gap-2 text-[10px] ${isAssistant ? 'text-nexus-cyan/80' : 'justify-end text-slate-500'}`}>
+      <div className={`group min-w-0 ${isAssistant ? 'flex-1' : 'max-w-[85%] text-right sm:max-w-[72%]'}`}>
+        <div className={`mb-1.5 flex items-center gap-2 text-[11px] font-medium ${isAssistant ? 'text-slate-300' : 'justify-end text-slate-500'}`}>
           <span>{isAssistant ? 'NEXUS' : 'You'}</span><span className="text-slate-700">{message.time ?? 'Now'}</span>
         </div>
-        <div className={`inline-block rounded-2xl px-4 py-3 text-left text-[12px] leading-6 sm:text-[13px] ${isAssistant ? message.isError ? 'rounded-tl-sm border border-rose-400/20 bg-rose-400/[0.06] text-rose-200 shadow-[0_8px_28px_rgba(0,0,0,.12)]' : 'rounded-tl-sm border border-nexus-subtle bg-white/[0.045] text-slate-300 shadow-[0_8px_28px_rgba(0,0,0,.12)]' : 'whitespace-pre-wrap rounded-tr-sm border border-nexus-purple/20 bg-gradient-to-br from-nexus-purple/20 to-indigo-500/10 text-slate-100'}`}>
-          {isAssistant && (message.isError ? <AlertCircle aria-hidden="true" size={13} className="mb-2 text-rose-300" /> : <Sparkles aria-hidden="true" size={13} className="mb-2 text-nexus-cyan/80" />)}
+        <div className={`text-left text-[15px] leading-7 ${isAssistant ? message.isError ? 'rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-rose-200' : 'text-slate-200' : 'inline-block whitespace-pre-wrap rounded-3xl bg-nexus-elevated px-4 py-2.5 text-slate-100'}`}>
+          {isAssistant && message.isError && <AlertCircle aria-hidden="true" size={14} className="mb-2 text-rose-300" />}
           {isAssistant ? <ChatMarkdown content={message.content} /> : message.content}
         </div>
         {isAssistant && message.taskProposal && <TaskProposalCard

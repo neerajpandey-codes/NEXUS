@@ -37,10 +37,10 @@ export default function Topbar({ activePage, onToggleSidebar, onNavigate, mobile
   }
 
   return (
-    <header className="relative z-10 flex h-[76px] shrink-0 items-center justify-between gap-2 border-b border-nexus-subtle bg-nexus-topbar/95 px-3 backdrop-blur-xl sm:gap-4 sm:px-8">
+    <header className="relative z-10 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-nexus-subtle bg-nexus-topbar/95 px-3 backdrop-blur-xl sm:gap-4 sm:px-8">
       <div className="flex min-w-0 items-center gap-3">
         <button type="button" onClick={onToggleSidebar} aria-expanded={mobileMenuOpen} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-nexus-subtle text-nexus-muted transition hover:bg-white/[0.05] hover:text-white sm:h-11 sm:w-11 md:hidden" aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'}><Command size={17} /></button>
-        <div className="min-w-0"><div className="hidden items-center gap-2 text-[11px] text-slate-600 sm:flex"><span>NEXUS</span><span>/</span><span className="text-slate-400">Personal assistant</span></div><h1 className="truncate text-sm font-medium text-nexus-text sm:mt-1">{activePage}</h1></div>
+        <div className="min-w-0"><div className="hidden items-center gap-2 text-[11px] text-slate-600 sm:flex"><span>NEXUS</span><span>/</span><span className="text-slate-400">Personal assistant</span></div><h1 className="truncate text-[15px] font-semibold tracking-tight text-nexus-text sm:mt-0.5">{activePage}</h1></div>
       </div>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-2 lg:gap-3">
@@ -68,7 +68,7 @@ export default function Topbar({ activePage, onToggleSidebar, onNavigate, mobile
         <div className="mx-0.5 hidden h-7 w-px bg-white/[0.08] sm:block" />
         <div className="relative">
           <button type="button" onClick={() => setMenu(menu === 'profile' ? null : 'profile')} aria-expanded={menu === 'profile'} className="flex min-h-10 items-center gap-2 rounded-lg py-1 pl-1 pr-1.5 transition hover:bg-white/[0.04] sm:min-h-11" aria-label="User profile menu">
-            <span aria-hidden="true" className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-nexus-purple/35 to-nexus-cyan/20 text-[10px] font-semibold text-white ring-1 ring-nexus-border">{accountInitials}</span>
+            <span aria-hidden="true" className="grid h-8 w-8 place-items-center rounded-lg bg-nexus-elevated text-[10px] font-semibold text-white ring-1 ring-nexus-border">{accountInitials}</span>
             <span className="hidden max-w-40 text-left sm:block"><span className="block truncate text-xs font-medium text-slate-200">{accountLabel}</span><span className="mt-0.5 block text-[10px] text-slate-500">{authLoading ? 'Restoring session' : isAnonymous ? 'Guest mode' : isAuthenticated ? 'Signed in' : 'Not signed in'}</span></span><ChevronDown size={14} className="hidden text-slate-500 sm:block" />
           </button>
           {menu === 'profile' && <div role="menu" aria-label="Profile menu" className="absolute right-0 top-12 z-50 w-56 rounded-xl border border-nexus-border bg-nexus-elevated p-2 shadow-2xl"><p className="break-all px-3 py-2 text-[11px] text-slate-500">{authLoading ? 'Restoring authentication session' : isAnonymous ? 'Guest session active' : isAuthenticated ? accountLabel : 'No account session'}</p><button type="button" role="menuitem" onClick={() => { setMenu(null); goToPage('Account') }} className="min-h-10 w-full rounded-lg px-3 text-left text-xs text-slate-200 hover:bg-white/[0.06]">Account and sign-in</button><button type="button" role="menuitem" onClick={() => { setMenu(null); goToPage('Settings') }} className="min-h-10 w-full rounded-lg px-3 text-left text-xs text-slate-200 hover:bg-white/[0.06]">Open settings</button></div>}

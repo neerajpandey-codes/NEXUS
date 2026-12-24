@@ -145,7 +145,7 @@ export default function CodingAssistantPage({ onNavigate }) {
         {!validation.valid && !error && <p className="text-[11px] text-slate-500">{validation.error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nexus-subtle pt-4">
           <button type="button" className={buttonClass} onClick={clearForm} disabled={processing}><RotateCcw size={15} />Clear</button>
-          <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-nexus-purple to-indigo-500 px-5 text-sm font-medium text-white shadow-[0_4px_20px_rgba(99,102,241,.2)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60 disabled:cursor-not-allowed disabled:opacity-50" disabled={processing || modelState.loading || !activeModel}>
+          <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r nexus-primary-button from-slate-200 to-slate-200 px-5 text-sm font-medium text-white shadow-[0_4px_20px_rgba(99,102,241,.2)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60 disabled:cursor-not-allowed disabled:opacity-50" disabled={processing || modelState.loading || !activeModel}>
             {processing ? <><LoaderCircle size={16} className="animate-spin" />Working…</> : <><Sparkles size={16} />{modeInfo?.label}</>}
           </button>
         </div>

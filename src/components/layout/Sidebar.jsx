@@ -11,7 +11,7 @@ export default function Sidebar({ activePage, onNavigate, backendHealth, collaps
       className="relative z-20 hidden shrink-0 flex-col border-r border-nexus-subtle bg-nexus-sidebar/95 px-4 py-6 backdrop-blur-xl md:flex"
     >
       <div className={`mb-10 flex h-11 items-center ${collapsed ? 'justify-center' : 'gap-3 px-2'}`}>
-        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-nexus-cyan/20 bg-nexus-cyan/[0.08] text-nexus-cyan shadow-[0_0_24px_rgba(34,211,238,0.1)]">
+        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-nexus-subtle bg-nexus-elevated text-slate-200 ">
           <Command size={20} strokeWidth={1.8} />
         </div>
         {!collapsed && (
@@ -34,7 +34,7 @@ export default function Sidebar({ activePage, onNavigate, backendHealth, collaps
               onClick={() => onNavigate(label)}
               aria-current={active ? 'page' : undefined}
               title={collapsed ? label : undefined}
-              className={`group relative flex h-11 w-full items-center gap-3 overflow-hidden rounded-xl px-3 text-left text-[13px] transition-colors ${
+              className={`group relative flex h-11 w-full items-center gap-3 overflow-hidden rounded-xl px-3 text-left text-sm transition-colors ${
                 active
                   ? 'text-nexus-text'
                   : 'text-nexus-muted hover:bg-white/[0.04] hover:text-white'
@@ -47,10 +47,10 @@ export default function Sidebar({ activePage, onNavigate, backendHealth, collaps
                   transition={{ type: 'spring', stiffness: 360, damping: 32 }}
                 />
               )}
-              {active && <motion.span layoutId="active-nav-rail" className="absolute bottom-2 left-0 top-2 w-[2px] rounded-r bg-nexus-cyan shadow-[0_0_10px_#22D3EE]" />}
-              <Icon size={18} strokeWidth={active ? 2 : 1.7} className={`relative z-10 shrink-0 ${active ? 'text-nexus-cyan' : 'group-hover:text-slate-200'}`} />
+              {active && <motion.span layoutId="active-nav-rail" className="absolute bottom-2 left-0 top-2 w-[2px] rounded-r bg-slate-300" />}
+              <Icon size={18} strokeWidth={active ? 2 : 1.7} className={`relative z-10 shrink-0 ${active ? 'text-slate-100' : 'group-hover:text-slate-200'}`} />
               {!collapsed && <span className="relative z-10 whitespace-nowrap">{label}</span>}
-              {active && !collapsed && <ChevronLeft size={14} className="relative z-10 ml-auto rotate-180 text-nexus-cyan/70" />}
+              {active && !collapsed && <ChevronLeft size={14} className="relative z-10 ml-auto rotate-180 text-slate-500" />}
             </button>
           )
         })}
@@ -62,8 +62,8 @@ export default function Sidebar({ activePage, onNavigate, backendHealth, collaps
           const active = activePage === label
           return <button key={label} type="button" onClick={() => onNavigate(label)} aria-current={active ? 'page' : undefined}
             title={collapsed ? label : undefined}
-            className={`group flex h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-[11px] transition-colors ${active ? 'bg-nexus-hover/75 text-nexus-text' : 'text-slate-500 hover:bg-white/[0.04] hover:text-white'} ${collapsed ? 'justify-center px-0' : ''}`}>
-            <Icon size={16} strokeWidth={active ? 2 : 1.7} className={`shrink-0 ${active ? 'text-nexus-cyan' : 'group-hover:text-slate-200'}`} />
+            className={`group flex h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-[13px] transition-colors ${active ? 'bg-nexus-hover/75 text-nexus-text' : 'text-slate-500 hover:bg-white/[0.04] hover:text-white'} ${collapsed ? 'justify-center px-0' : ''}`}>
+            <Icon size={16} strokeWidth={active ? 2 : 1.7} className={`shrink-0 ${active ? 'text-slate-100' : 'group-hover:text-slate-200'}`} />
             {!collapsed && <span className="whitespace-nowrap">{label}</span>}
           </button>
         })}
