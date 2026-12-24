@@ -650,7 +650,7 @@ def test_provider_rate_limit_returns_friendly_429(monkeypatch: pytest.MonkeyPatc
     response = _post_image({"prompt": "A test"})
 
     assert response.status_code == 429
-    assert "provider is busy" in response.json()["detail"]
+    assert "free limit" in response.json()["detail"]
 
 
 def test_provider_retry_after_is_returned_to_frontend(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2002,4 +2002,48 @@ def test_selected_variation_preserves_rate_limit_response(
 
     assert response.status_code == 429
     assert response.headers["retry-after"] == "27"
-    assert "provider is busy" in response.json()["detail"]
+    assert "free limit" in response.json()["detail"]
+
+
+def test_ovh_rate_limit_falls_back_to_gemini_and_records_actual(caplog, monkeypatch, temporary_image_history_store):
+    import logging
+    caplog.set_level(logging.INFO, logger=images_route.__name__)
+    monkeypatch.setattr(images_route, "configured_image_provider_ids",
+                        lambda: ["google_gemini", "cloudflare_workers_ai", "ovhcloud"])
+    monkeypatch.setattr(images_route, "get_image_provider_identity",
+                        lambda provider_id=None: (provider_id or "ovhcloud",
+                            {"ovhcloud": "stable-diffusion-xl-base-v10",
+                             "google_gemini": "gemini-3.1-flash-image"}.get(provider_id or "ovhcloud", "m")))
+    generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        generated,
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    response = _post_image({"prompt": "Pikachu meadow", "provider_id": "ovhcloud"})
+    assert response.status_code == 200
+    assert response.json()["fallback_used"] is True
+    assert [c.kwargs["provider_id"] for c in provider_call.call_args_list] == ["ovhcloud", "google_gemini"]
+    record = _list(temporary_image_history_store, owner_user_id=USER_A)[0][0]
+    assert record.provider_id == "google_gemini"
+    assert record.model_id == "gemini-3.1-flash-image"
+    assert record.fallback_from_provider_id == "ovhcloud"
+    logs = " ".join(r.getMessage() for r in caplog.records)
+    assert "fallback_provider=google_gemini" in logs and "fallback_succeeded=true" in logs
+
+
+def test_all_providers_limited_friendly_daily_copy(monkeypatch, temporary_image_history_store):
+    monkeypatch.setattr(images_route, "configured_image_provider_ids",
+                        lambda: ["google_gemini", "ovhcloud"])
+    monkeypatch.setattr(images_route, "get_image_provider_identity",
+                        lambda provider_id=None: (provider_id or "ovhcloud", "m"))
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    response = _post_image({"prompt": "Pikachu", "provider_id": "ovhcloud"})
+    assert response.status_code == 429
+    detail = response.json()["detail"]
+    assert "daily free limit" in detail and "1440" not in detail and "86396" not in detail
+    assert provider_call.call_count == 2

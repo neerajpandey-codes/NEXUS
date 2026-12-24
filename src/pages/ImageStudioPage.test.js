@@ -68,8 +68,8 @@ test('automatic provider fallback is clearly disclosed to the user', () => {
     image_data_url: 'data:image/png;base64,iVBORw0KGgo=', prompt: 'A fallback image',
     width: 1024, height: 1024, fallback_used: true,
   } })
-  assert.match(markup, /Cloudflare could not complete this image because of a daily allocation, rate limit, or temporary capacity issue/)
-  assert.match(markup, /OVHcloud SDXL generated it instead/)
+  assert.match(markup, /selected provider hit its free limit/)
+  assert.match(markup, /another configured provider generated this image instead/)
 })
 
 test('image generation errors render as an accessible alert', () => {

@@ -441,3 +441,56 @@ def test_round2_comma_numbered_day_task_and_followups(chat_plan_env, monkeypatch
         assert "created" not in body["response"].lower().replace(
             "before i create them", "")
     assert store.list_tasks(USER_A) == []
+
+
+def test_parenthetical_plan_titles_become_title_and_description():
+    """Owner transcript: parenthetical detail/date must not pollute titles."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.services.action_engine import parse_explicit_plan
+
+    now = datetime(2026, 12, 24, 19, 46, tzinfo=ZoneInfo("Asia/Kolkata"))
+    result = parse_explicit_plan(
+        "okay so tasks titles are \n"
+        "1-recursion(based on study recursion),(date - 25 december,7pm)\n"
+        "2-dsa(practicing dsa question),(date - 26 december,7pm)\n"
+        "3-python(question practise),(date - 27 december,7pm)",
+        timezone_name="Asia/Kolkata", now=now)
+    assert result is not None
+    _text, decision, proposal = result
+    assert decision == "proposal" and proposal is not None
+    assert [(t.title, t.description) for t in proposal.tasks] == [
+        ("Recursion", "based on study recursion"),
+        ("Dsa", "practicing dsa question"),
+        ("Python", "question practise"),
+    ]
+    dues = [t.due_at.isoformat() for t in proposal.tasks]
+    assert dues[0].startswith("2026-12-25T19:00")
+    assert dues[1].startswith("2026-12-26T19:00")
+    assert dues[2].startswith("2026-12-27T19:00")
+
+
+def test_spoken_number_list_is_deterministic_plan(chat_plan_env, monkeypatch):
+    """Owner transcript: spoken "number one ..." list, three days, same
+    7:00 p.m. time — proposal card directly, no clarification/model."""
+    from unittest.mock import Mock
+
+    chat_route, store = chat_plan_env
+    generator = Mock(side_effect=AssertionError("model must not be called"))
+    monkeypatch.setattr(chat_route, "generate_chat_reply", generator)
+    response = _post_chat({
+        "message": (
+            "make a three day of task named as number one recursion "
+            "number 2 polynomial number 3 based on what and make sure to "
+            "put the same time of for every task 7:00 p.m."),
+        "timezone": "Asia/Kolkata",
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    tasks = body["action_proposal"]["tasks"]
+    assert [t["title"] for t in tasks] == [
+        "Recursion", "Polynomial", "Based on what"]
+    assert "T19:00" in tasks[0]["due_at"] or "T13:30" in tasks[0]["due_at"]
+    assert "Nothing has" in body["response"] or "nothing has" in body["response"]
+    assert store.list_tasks(USER_A) == []  # nothing before confirmation

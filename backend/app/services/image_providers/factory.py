@@ -67,3 +67,9 @@ def image_provider_options() -> tuple[list[dict[str, object]], str]:
         },
     ]
     return providers, settings.image_provider
+
+
+def configured_image_provider_ids() -> list[str]:
+    """Provider ids usable right now (credentials present), for fallback."""
+    providers, _ = image_provider_options()
+    return [str(item["provider_id"]) for item in providers if item["configured"]]

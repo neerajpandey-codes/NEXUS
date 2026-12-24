@@ -48,7 +48,11 @@ from app.services.image_generation import (
     generate_image,
     get_image_provider_identity,
 )
-from app.services.image_providers.factory import ImageProviderConfigurationError, image_provider_options
+from app.services.image_providers.factory import (
+    ImageProviderConfigurationError,
+    configured_image_provider_ids,
+    image_provider_options,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -108,12 +112,10 @@ def _existing_idempotent_response(
         and existing.model_id == model_id
         and existing.fallback_from_provider_id is None
     )
-    if selected_provider_id == "cloudflare_workers_ai":
-        identity_matches = identity_matches or (
-            existing.provider_id == "ovhcloud"
-            and existing.model_id == "stable-diffusion-xl-base-v10"
-            and existing.fallback_from_provider_id == "cloudflare_workers_ai"
-        )
+    identity_matches = identity_matches or (
+        existing.fallback_from_provider_id == selected_provider_id
+        and existing.provider_id != selected_provider_id
+    )
     if (
         existing.prompt != prompt
         or existing.negative_prompt != negative_prompt
@@ -358,6 +360,75 @@ def post_generate_image(
     )
 
 
+_FALLBACK_ORDER = {
+    "ovhcloud": ["google_gemini", "cloudflare_workers_ai"],
+    "cloudflare_workers_ai": ["ovhcloud", "google_gemini"],
+    "google_gemini": ["cloudflare_workers_ai", "ovhcloud"],
+}
+
+
+def _human_wait(seconds: int | None) -> str:
+    if not seconds or seconds <= 0:
+        return "tomorrow"
+    if seconds < 3600:
+        mins = max(1, round(seconds / 60))
+        return f"about {mins} minute" + ("s" if mins != 1 else "")
+    hours = seconds / 3600
+    if hours >= 20:
+        return "tomorrow (daily free limit)"
+    return f"about {round(hours)} hours"
+
+
+def _generate_with_fallback(prompt, *, selected_provider_id, negative_prompt, explicit_provider=True):
+    """Try selected provider, then other configured providers on limit/capacity."""
+    configured = set(configured_image_provider_ids())
+    chain = [selected_provider_id] + [
+        pid for pid in _FALLBACK_ORDER.get(selected_provider_id, [])
+        if pid in configured and (not negative_prompt or pid == "ovhcloud")
+    ]
+    last_error = None
+    for index, provider_id in enumerate(chain):
+        options = {"timeout_seconds": settings.image_generation_timeout_seconds}
+        if index or explicit_provider:
+            options["provider_id"] = provider_id
+        if negative_prompt:
+            options["negative_prompt"] = negative_prompt
+        try:
+            image = generate_image(prompt, **options)
+        except ImageGenerationError as error:
+            last_error = error
+            eligible = bool(getattr(error, "fallback_eligible", False)) or isinstance(
+                error, ImageGenerationDailyQuotaExhaustedError)
+            if not eligible or index == len(chain) - 1:
+                if index:
+                    logger.warning(
+                        "image_provider_fallback provider=%s fallback_provider=%s "
+                        "fallback_attempted=true fallback_succeeded=false "
+                        "fallback_error_category=%s",
+                        selected_provider_id, provider_id, error.category,
+                    )
+                raise
+            codes = ",".join(str(c) for c in getattr(error, "provider_error_codes", ())) or "none"
+            logger.warning(
+                "image_provider_fallback provider=%s http_status=%s "
+                "cloudflare_error_codes=%s category=%s fallback_provider=%s "
+                "fallback_attempted=true fallback_succeeded=false",
+                provider_id,
+                getattr(error, "provider_status", None) or "unknown",
+                codes, error.category, chain[index + 1],
+            )
+            continue
+        if index:
+            logger.info(
+                "image_provider_fallback provider=%s fallback_provider=%s "
+                "fallback_attempted=true fallback_succeeded=true",
+                selected_provider_id, provider_id,
+            )
+        return image, provider_id
+    raise last_error  # pragma: no cover
+
+
+
 def _generate_and_persist(
     prompt: str,
     *,
@@ -466,55 +537,13 @@ def _generate_and_persist(
     actual_provider_id, actual_model_id = selected_provider_id, model_id
     fallback_used = False
     try:
-        provider_options = {"timeout_seconds": settings.image_generation_timeout_seconds}
-        if negative_prompt:
-            provider_options["negative_prompt"] = negative_prompt
-        if provider_id is not None:
-            provider_options["provider_id"] = provider_id
-        try:
-            image = generate_image(prompt, **provider_options)
-        except ImageGenerationError as error:
-            if selected_provider_id != "cloudflare_workers_ai" or not getattr(error, "fallback_eligible", False):
-                raise
-            cloudflare_codes = ",".join(str(code) for code in getattr(error, "provider_error_codes", ())) or "none"
-            provider_status = getattr(error, "provider_status", None)
-            logger.warning(
-                "image_provider_fallback provider=cloudflare_workers_ai http_status=%s "
-                "cloudflare_error_codes=%s category=%s fallback_provider=ovhcloud "
-                "fallback_attempted=true fallback_succeeded=false",
-                provider_status if provider_status is not None else "unknown",
-                cloudflare_codes,
-                error.category,
-            )
-            actual_provider_id, actual_model_id = get_image_provider_identity("ovhcloud")
-            fallback_options = {"timeout_seconds": settings.image_generation_timeout_seconds}
-            if negative_prompt:
-                fallback_options["negative_prompt"] = negative_prompt
-            fallback_options["provider_id"] = "ovhcloud"
-            try:
-                image = generate_image(prompt, **fallback_options)
-            except ImageGenerationError as fallback_error:
-                logger.warning(
-                    "image_provider_fallback provider=cloudflare_workers_ai http_status=%s "
-                    "cloudflare_error_codes=%s category=%s fallback_provider=ovhcloud "
-                    "fallback_attempted=true fallback_succeeded=false fallback_error_category=%s",
-                    provider_status if provider_status is not None else "unknown",
-                    cloudflare_codes,
-                    error.category,
-                    fallback_error.category,
-                )
-                if getattr(error, "outcome_uncertain", False):
-                    fallback_error.outcome_uncertain = True
-                raise
+        image, actual_provider_id = _generate_with_fallback(
+            prompt, selected_provider_id=selected_provider_id,
+            negative_prompt=negative_prompt, explicit_provider=provider_id is not None,
+        )
+        if actual_provider_id != selected_provider_id:
             fallback_used = True
-            logger.info(
-                "image_provider_fallback provider=cloudflare_workers_ai http_status=%s "
-                "cloudflare_error_codes=%s category=%s fallback_provider=ovhcloud "
-                "fallback_attempted=true fallback_succeeded=true",
-                provider_status if provider_status is not None else "unknown",
-                cloudflare_codes,
-                error.category,
-            )
+            _, actual_model_id = get_image_provider_identity(actual_provider_id)
     except UnsupportedImageGenerationFeatureError as error:
         _finish_idempotency_reservation_after_failure(
             current_user=current_user, idempotency_key=idempotency_key,
@@ -549,8 +578,8 @@ def _generate_and_persist(
         )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="The image provider is busy right now (its free limit). "
-            "Wait a minute and tap Generate again — your prompt is kept.",
+            detail="All configured image providers have hit their free limit. "
+            f"Try again {_human_wait(error.retry_after_seconds)} — your prompt is kept.",
             headers={"Retry-After": str(error.retry_after_seconds)}
             if error.retry_after_seconds is not None
             else None,
@@ -662,7 +691,7 @@ def _generation_response(image, record) -> ImageGenerationResponse:
         generation_mode=record.generation_mode,
         source_image_id=record.source_image_id,
         variation_title=record.variation_title,
-        fallback_used=record.fallback_from_provider_id == "cloudflare_workers_ai",
+        fallback_used=record.fallback_from_provider_id is not None,
     )
 
 

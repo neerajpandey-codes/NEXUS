@@ -91,30 +91,106 @@ def memory_save_content(message: str) -> str | None:
 _NUMBERED_ITEM_RE = re.compile(r"(?:^|\s)(\d{1,2})\s*[-.)]\s*\S")
 
 
-def numbered_schedule_items(message: str) -> list[str]:
-    """Extract titles from a numbered list, inline or one per line.
+_SPOKEN_NUMBERS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+_SCHEDULE_TAIL_RE = re.compile(
+    r"\b(?:make\s+sure|create\s+(?:these|them|all)|add\s+(?:these|them)"
+    r"|same\s+time|for\s+(?:the\s+)?same\s+time"
+    r"|put\s+(?:the\s+)?same\s+time"
+    r"|(?:the\s+)?time\s+(?:is|should\s+be)|for\s+every\s+task)\b", re.I)
+_PARENTHETICAL_RE = re.compile(r"\(([^()]*)\)")
+_DATE_HINT_RE = re.compile(
+    r"^\s*(?:date|time|on|at)\b"
+    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:january|february|march|april|may|june|"
+    r"july|august|september|october|november|december|jan|feb|mar|apr|jun|"
+    r"jul|aug|sep|sept|oct|nov|dec)\b"
+    r"|\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b"
+    r"|\b(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|"
+    r"saturday|sunday)\b", re.I)
 
-    "1- recursion 2-recursion2 3-sorting 4-hashing make sure toh create
-    these task for same time 7pm" -> the four titles only; the trailing
-    instruction clause is not part of the last title.
+
+def _split_title_description(chunk: str) -> tuple[str, str, str]:
+    """Split "Recursion(based on study recursion),(date - 25 december,7pm)"
+    into ("Recursion", "based on study recursion", "date - 25 december,7pm").
+
+    Non-date parentheticals become the description; date/time
+    parentheticals are returned as a scheduling hint and never leak
+    into the title.
+    """
+    descriptions: list[str] = []
+    hints: list[str] = []
+    for group in _PARENTHETICAL_RE.findall(chunk):
+        cleaned = " ".join(group.split()).strip(" -–—:;,.")
+        if not cleaned:
+            continue
+        if _DATE_HINT_RE.search(cleaned):
+            hints.append(cleaned)
+        else:
+            descriptions.append(cleaned)
+    title = _PARENTHETICAL_RE.sub(" ", chunk)
+    # A bare trailing date clause outside parentheses, e.g.
+    # "Recursion, date - 25 december, 7pm".
+    date_clause = re.search(r",?\s*\bdate\s*[-:]\s*(.+)$", title, re.I)
+    if date_clause:
+        hints.append("date - " + date_clause.group(1).strip())
+        title = title[:date_clause.start()]
+    title = " ".join(title.split()).strip(" -–—:;,.")
+    title = re.sub(r"\s+and$", "", title, flags=re.I).strip(" -–—:;,.")
+    if title:
+        title = title[:1].upper() + title[1:]
+    return title, "; ".join(descriptions), ", ".join(hints)
+
+
+def _schedule_chunks(message: str) -> list[str]:
+    """Raw list-item chunks from a digit- or spoken-numbered list.
+
+    Handles "1- recursion 2-sorting ...", comma lists
+    "1.recursion,2.dsa,3.museai ..." and spoken lists
+    "number one recursion number 2 polynomial number 3 ...".
+    The trailing instruction clause is not part of the last item.
     """
     text = " " + " ".join(str(message).split()) + " "
     matches = list(re.finditer(r"(?:^|[\s,;])(\d{1,2})\s*[-.)]\s*", text))
+    spoken = list(re.finditer(
+        r"\bnumber\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})"
+        r"\s*[-.)]?\s+", text, re.I))
+    if len(spoken) >= 2:
+        values = [
+            _SPOKEN_NUMBERS.get(m.group(1).lower())
+            or (int(m.group(1)) if m.group(1).isdigit() else None)
+            for m in spoken
+        ]
+        # Only a genuine spoken list: starts at one, counts up by one.
+        if values == list(range(1, len(values) + 1)) and len(spoken) >= len(matches):
+            matches = spoken
     if len(matches) < 2:
         return []
-    items: list[str] = []
+    chunks: list[str] = []
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        chunk = text[match.end():end]
-        chunk = re.split(
-            r"\b(?:make\s+sure|create\s+(?:these|them|all)|add\s+(?:these|them)"
-            r"|same\s+time|for\s+(?:the\s+)?same\s+time"
-            r"|(?:the\s+)?time\s+(?:is|should\s+be)|for\s+every\s+task)\b",
-            chunk, flags=re.I)[0]
-        title = " ".join(chunk.split()).strip(" -–—:;,.")
+        chunk = _SCHEDULE_TAIL_RE.split(text[match.end():end])[0]
+        chunk = " ".join(chunk.split()).strip(" -–—:;,.")
+        chunk = re.sub(r"\s+and$", "", chunk, flags=re.I).strip(" -–—:;,.")
+        if chunk:
+            chunks.append(chunk)
+    return chunks if 2 <= len(chunks) <= ACTION_PLAN_MAX_TASKS else []
+
+
+def schedule_item_details(message: str) -> list[tuple[str, str, str]]:
+    """(title, description, date/time hint) per numbered/spoken item."""
+    details = []
+    for chunk in _schedule_chunks(message):
+        title, description, hint = _split_title_description(chunk)
         if title:
-            items.append(title[:1].upper() + title[1:])
-    return items if 2 <= len(items) <= ACTION_PLAN_MAX_TASKS else []
+            details.append((title, description, hint))
+    return details if 2 <= len(details) <= ACTION_PLAN_MAX_TASKS else []
+
+
+def numbered_schedule_items(message: str) -> list[str]:
+    """Extract clean titles from a numbered/spoken list."""
+    return [title for title, _description, _hint in schedule_item_details(message)]
 
 
 def is_task_plan_candidate(message: str) -> bool:
@@ -346,7 +422,7 @@ _MONTHS = {name: index + 1 for index, name in enumerate(
      "august", "september", "october", "november", "december"))}
 _MONTHS.update({name[:3]: number for name, number in list(_MONTHS.items())})
 _TIME_RE = re.compile(
-    r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b"
+    r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b"
     r"|\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)\b", re.I)
 _WEEKDAY_RE = re.compile(
     r"\b(?:on\s+)?(" + "|".join(sorted(_WEEKDAYS, key=len, reverse=True)) + r")\b", re.I)
@@ -367,7 +443,7 @@ def _parse_plan_item(item: str, *, today: date, now: datetime):
     if match:
         if match.group(3):
             hour = int(match.group(1)) % 12
-            if match.group(3).lower() == "pm":
+            if match.group(3).lower().startswith("p"):
                 hour += 12
             minute = int(match.group(2) or 0)
         else:
@@ -443,7 +519,7 @@ def parse_explicit_plan(
     """
     if not is_task_plan_candidate(message):
         return None
-    numbered = numbered_schedule_items(message)
+    numbered = schedule_item_details(message)
     if numbered:
         zone = resolve_user_timezone(timezone_name)
         local_now = now.astimezone(zone)
@@ -457,23 +533,38 @@ def parse_explicit_plan(
         if time_match:
             if time_match.group(3):
                 hour = int(time_match.group(1)) % 12
-                if time_match.group(3).lower() == "pm":
+                if time_match.group(3).lower().startswith("p"):
                     hour += 12
                 shared_time = time(hour, int(time_match.group(2) or 0))
             else:
                 shared_time = time(int(time_match.group(4)), int(time_match.group(5)))
-        defaulted = shared_time is None
-        shared_time = shared_time or DEFAULT_PLAN_TIME
         start = local_now.date() + timedelta(days=1)
         if shared and shared[1] is not None and (
                 _RELATIVE_DAY_RE.search(message) or _WEEKDAY_RE.search(message)
                 or _ISO_DATE_RE.search(message) or _MONTH_DATE_RE.search(message)):
             start = shared[1]
         plan_tasks = []
-        for offset, title in enumerate(numbered):
+        defaulted = False
+        for offset, (title, description, hint) in enumerate(numbered):
+            item_date = start + timedelta(days=offset)
+            item_time = shared_time
+            if hint:
+                parsed_hint = _parse_plan_item(
+                    hint, today=local_now.date(), now=local_now)
+                if parsed_hint is not None:
+                    if (_MONTH_DATE_RE.search(hint) or _ISO_DATE_RE.search(hint)
+                            or _WEEKDAY_RE.search(hint)
+                            or _RELATIVE_DAY_RE.search(hint)):
+                        if parsed_hint[1] is not None:
+                            item_date = parsed_hint[1]
+                    if _TIME_RE.search(hint) and parsed_hint[2] is not None:
+                        item_time = parsed_hint[2]
+            if item_time is None:
+                item_time = DEFAULT_PLAN_TIME
+                defaulted = True
             due_at = _local_due_at(
-                (start + timedelta(days=offset)).isoformat(),
-                shared_time.isoformat(timespec="minutes"), timezone_name)
+                item_date.isoformat(),
+                item_time.isoformat(timespec="minutes"), timezone_name)
             if due_at is None:
                 return (
                     "One schedule step falls on a daylight-saving clock change. "
@@ -481,7 +572,7 @@ def parse_explicit_plan(
                     "clarification", None,
                 )
             plan_tasks.append(ActionPlanTask(
-                title=title, description="", due_at=due_at,
+                title=title, description=description, due_at=due_at,
                 timezone=timezone_name))
         proposal = ActionProposalResponse(
             kind="task_plan",
@@ -520,6 +611,9 @@ def parse_explicit_plan(
         if parsed is None:
             return None
         title, local_date, local_time, defaulted = parsed
+        title, description, _hint = _split_title_description(title)
+        if not title:
+            return None
         due_at = None
         if local_date is not None and local_time is not None:
             due_at = _local_due_at(local_date.isoformat(), local_time.isoformat(timespec="minutes"), timezone_name)
@@ -533,7 +627,7 @@ def parse_explicit_plan(
             defaulted_titles.append(title)
         try:
             plan_tasks.append(ActionPlanTask(
-                title=title, description="", due_at=due_at, timezone=timezone_name))
+                title=title, description=description, due_at=due_at, timezone=timezone_name))
         except ValidationError:
             return None
     plan_title = re.sub(
@@ -620,10 +714,11 @@ def parse_task_plan_output(
                     "clarification",
                     None,
                 )
+        clean_title, paren_description, _hint = _split_title_description(item.title)
         try:
             plan_tasks.append(ActionPlanTask(
-                title=item.title,
-                description=item.description,
+                title=clean_title or item.title,
+                description=item.description or paren_description,
                 due_at=due_at,
                 timezone=timezone_name,
             ))
@@ -721,6 +816,7 @@ def parse_explicit_task_create(
     named_title = _extract_named_title(match.group("title"))
     if named_title:
         title = named_title
+    title, description, _hint = _split_title_description(title)
     if len(title.split()) < 1 or title.casefold() in {"task", "a task"}:
         return None
     due_at = None
@@ -730,7 +826,7 @@ def parse_explicit_task_create(
         if due_at is None:
             return None
     proposal = TaskProposalResponse(
-        title=title, description="", due_at=due_at,
+        title=title, description=description, due_at=due_at,
         timezone=timezone_name, confirmation_key=uuid4(),
     )
     return (

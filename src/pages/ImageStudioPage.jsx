@@ -361,8 +361,8 @@ export default function ImageStudioPage({ studioState, onStudioStateChange }) {
             {isGenerating ? <><LoaderCircle size={16} className="animate-spin" />Generating image...</> : <><WandSparkles size={16} />Generate image</>}
           </button>
           {studioState.error && <p role="alert" className="mt-3 rounded-lg border border-rose-400/15 bg-rose-400/[0.06] px-3 py-2.5 text-[11px] leading-5 text-rose-200">{studioState.error}</p>}
-          {image?.fallback_used && <p role="status" className="mt-3 rounded-lg border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2.5 text-[10px] leading-5 text-amber-100">Cloudflare could not complete this image because of a daily allocation, rate limit, or temporary capacity issue. OVHcloud SDXL generated it instead.</p>}
-          {isRateLimited && <p role="status" aria-live="polite" className="mt-2 text-center text-[10px] text-amber-200/80">You can try again in {retryRemaining} {retryRemaining === 1 ? 'second' : 'seconds'}.</p>}
+          {image?.fallback_used && <p role="status" className="mt-3 rounded-lg border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2.5 text-[10px] leading-5 text-amber-100">The selected provider hit its free limit or capacity, so another configured provider generated this image instead.</p>}
+          {isRateLimited && <p role="status" aria-live="polite" className="mt-2 text-center text-[10px] text-amber-200/80">{retryRemaining >= 72000 ? 'Daily free limit reached — try again tomorrow.' : retryRemaining >= 5400 ? `You can try again in about ${Math.round(retryRemaining / 3600)} hours.` : retryRemaining >= 90 ? `You can try again in about ${Math.ceil(retryRemaining / 60)} minutes.` : `You can try again in ${retryRemaining} ${retryRemaining === 1 ? 'second' : 'seconds'}.`}</p>}
           {isGenerating && <p role="status" aria-live="polite" className="mt-3 text-center text-[10px] text-nexus-cyan/75">NEXUS is creating your image. This can take a little while.</p>}
           {!validation.valid && prompt.length > 0 && <p className="mt-3 text-[10px] text-rose-300">{validation.error}</p>}
         </GlassCard>

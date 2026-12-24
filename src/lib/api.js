@@ -1116,10 +1116,9 @@ export async function generateImage(
         const retryHeader = response.headers.get('Retry-After')
         const retryAfter = retryHeader === null ? Number.NaN : Number(retryHeader)
         const wait = Number.isFinite(retryAfter) && retryAfter > 0
-          ? ` Wait about ${retryAfter >= 90 ? `${Math.ceil(retryAfter / 60)} minutes` : `${Math.ceil(retryAfter)} seconds`} and tap Generate again.`
+          ? ` Try again ${retryAfter >= 72000 ? 'tomorrow (daily free limit)' : retryAfter >= 5400 ? `in about ${Math.round(retryAfter / 3600)} hours` : retryAfter >= 90 ? `in about ${Math.ceil(retryAfter / 60)} minutes` : `in ${Math.ceil(retryAfter)} seconds`}.`
           : ''
-        const error = new Error((detail
-          || 'The image provider is busy right now (its free limit). Wait a minute and tap Generate again — your prompt is kept.') + wait)
+        const error = new Error(detail || ('All configured image providers have hit their free limit — your prompt is kept.' + wait))
         if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterSeconds = Math.min(86_400, Math.floor(retryAfter))
         throw error
       }

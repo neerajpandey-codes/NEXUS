@@ -159,7 +159,7 @@ class GeminiImageProvider:
         except Exception as error:
             status_code = _http_status(error)
             if status_code == 429:
-                raise ImageGenerationRateLimitError(_retry_after_seconds(error)) from None
+                raise ImageGenerationRateLimitError(_retry_after_seconds(error), fallback_eligible=True, provider_status=429) from None
             if _is_authentication_error(error, status_code):
                 raise ImageGenerationAuthenticationError from None
             if status_code in (408, 504):

@@ -73,7 +73,8 @@ class OVHcloudSDXLProvider:
                 ) as response:
                     if response.status_code == 429:
                         raise ImageGenerationRateLimitError(
-                            _parse_retry_after(response.headers.get("retry-after"))
+                            _parse_retry_after(response.headers.get("retry-after")),
+                            fallback_eligible=True, provider_status=429,
                         )
                     if not response.is_success:
                         raise ImageGenerationError
