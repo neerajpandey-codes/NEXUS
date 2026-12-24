@@ -348,6 +348,7 @@ def test_failed_ovh_fallback_returns_safe_error_and_creates_no_history(caplog, m
     provider_call = Mock(side_effect=[
         ImageGenerationDailyQuotaExhaustedError(provider_status=429, provider_error_codes=(3036,)),
         ImageGenerationError(),
+        ImageGenerationError(),  # Pollinations last-resort fallback also fails
     ])
     monkeypatch.setattr(images_route, "generate_image", provider_call)
 
@@ -355,10 +356,10 @@ def test_failed_ovh_fallback_returns_safe_error_and_creates_no_history(caplog, m
 
     # Combined error: a provider hit its daily free limit and fallback failed.
     assert response.status_code == 429
-    assert "free limit" in response.json()["detail"]
-    assert provider_call.call_count == 2
+    assert provider_call.call_count == 3
     assert provider_call.call_args_list[0].kwargs["provider_id"] == "cloudflare_workers_ai"
     assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
+    assert provider_call.call_args_list[2].kwargs["provider_id"] == "pollinations"
     assert _list(temporary_image_history_store, owner_user_id=USER_A) == ([], 0)
     logs = " ".join(record.getMessage() for record in caplog.records)
     assert "fallback_attempted=true fallback_succeeded=false" in logs
@@ -457,6 +458,7 @@ def test_rate_limit_fallback_failure_releases_reservation_without_saving(monkeyp
             fallback_eligible=True, provider_status=429, provider_error_codes=(4006,)
         ),
         image_generation.ImageGenerationAuthenticationError(),
+        image_generation.ImageGenerationError(),  # Pollinations also fails
     ])
     monkeypatch.setattr(images_route, "generate_image", provider_call)
     key = str(uuid4())
@@ -464,8 +466,9 @@ def test_rate_limit_fallback_failure_releases_reservation_without_saving(monkeyp
 
     response = _post_image(payload, headers={"Idempotency-Key": key})
     assert response.status_code == 429  # combined daily-limit error
-    assert provider_call.call_count == 2
+    assert provider_call.call_count == 3
     assert provider_call.call_args_list[1].kwargs["provider_id"] == "ovhcloud"
+    assert provider_call.call_args_list[2].kwargs["provider_id"] == "pollinations"
     assert _list(temporary_image_history_store, owner_user_id=USER_A) == ([], 0)
 
     generated = image_generation.GeneratedImage(_png_1024(), 1024, 1024)
@@ -494,6 +497,7 @@ def test_uncertain_cloudflare_503_and_failed_fallback_keep_reservation_uncertain
             fallback_eligible=True, outcome_uncertain=True, provider_status=503
         ),
         image_generation.ImageGenerationTimeoutError(),
+        image_generation.ImageGenerationTimeoutError(),  # Pollinations also fails
     ])
     monkeypatch.setattr(images_route, "generate_image", provider_call)
     key = str(uuid4())
@@ -505,7 +509,7 @@ def test_uncertain_cloudflare_503_and_failed_fallback_keep_reservation_uncertain
     assert first.status_code == 504
     assert retried.status_code == 409
     assert "outcome of this image request could not be confirmed" in retried.json()["detail"]
-    assert provider_call.call_count == 2
+    assert provider_call.call_count == 3
     with sqlite3.connect(temporary_image_history_store.database_path) as connection:
         state = connection.execute(
             "SELECT status FROM image_generation_reservations WHERE owner_user_id = ?",

@@ -220,6 +220,10 @@ class Settings:
     )
     cloudflare_account_id: str | None = field(default_factory=lambda: _clean_env_value(os.getenv("CLOUDFLARE_ACCOUNT_ID")) or None)
     cloudflare_api_token: str | None = field(default_factory=lambda: _clean_env_value(os.getenv("CLOUDFLARE_API_TOKEN")) or None)
+    # Free no-key Pollinations Classic last-resort image fallback (default on).
+    pollinations_fallback_enabled: bool = field(default_factory=lambda: os.getenv(
+        "NEXUS_POLLINATIONS_FALLBACK_ENABLED", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"})
     image_generation_timeout_seconds: int = max(
         1, int(os.getenv("SDXL_TIMEOUT_SECONDS", "120"))
     )

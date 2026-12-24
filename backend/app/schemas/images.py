@@ -14,7 +14,7 @@ class ImageGenerationRequest(BaseModel):
 
     prompt: str = Field(min_length=1, max_length=2000)
     negative_prompt: str | None = Field(default=None, max_length=2000)
-    provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai"] | None = None
+    provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai", "pollinations"] | None = None
     # OVHcloud documents this endpoint's output as 1024x1024. Explicit dimensions
     # are accepted for API ergonomics, but unsupported sizes are rejected locally.
     width: Literal[1024] | None = None
@@ -65,7 +65,7 @@ class ImageDeleteResponse(BaseModel):
 
 
 class ImageProviderOption(BaseModel):
-    provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai"]
+    provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai", "pollinations"]
     model_id: str = Field(min_length=1, max_length=200)
     display_name: str = Field(min_length=1, max_length=100)
     configured: bool
@@ -74,7 +74,7 @@ class ImageProviderOption(BaseModel):
 
 
 class ImageProviderRegistryResponse(BaseModel):
-    default_provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai"]
+    default_provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai", "pollinations"]
     providers: list[ImageProviderOption] = Field(min_length=3, max_length=3)
 
 
@@ -110,4 +110,4 @@ class ImageVariationGenerationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     prompt: str = Field(min_length=1, max_length=2000)
     negative_prompt: str | None = Field(default=None, max_length=2000)
-    provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai"] | None = None
+    provider_id: Literal["ovhcloud", "google_gemini", "cloudflare_workers_ai", "pollinations"] | None = None

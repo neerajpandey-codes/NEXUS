@@ -160,7 +160,7 @@ export function createAuthenticatedFetch(client, fetchImplementation) {
 const authenticatedFetch = createAuthenticatedFetch(supabase)
 
 const imageIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const imageProviderIds = new Set(['ovhcloud', 'google_gemini', 'cloudflare_workers_ai'])
+const imageProviderIds = new Set(['ovhcloud', 'google_gemini', 'cloudflare_workers_ai', 'pollinations'])
 const MAX_IMAGE_CONTENT_BYTES = 20 * 1024 * 1024
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10]
 

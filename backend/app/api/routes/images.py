@@ -361,9 +361,10 @@ def post_generate_image(
 
 
 _FALLBACK_ORDER = {
-    "ovhcloud": ["google_gemini", "cloudflare_workers_ai"],
-    "cloudflare_workers_ai": ["ovhcloud", "google_gemini"],
-    "google_gemini": ["cloudflare_workers_ai", "ovhcloud"],
+    "ovhcloud": ["google_gemini", "cloudflare_workers_ai", "pollinations"],
+    "cloudflare_workers_ai": ["ovhcloud", "google_gemini", "pollinations"],
+    "google_gemini": ["cloudflare_workers_ai", "ovhcloud", "pollinations"],
+    "pollinations": ["ovhcloud", "google_gemini", "cloudflare_workers_ai"],
 }
 
 

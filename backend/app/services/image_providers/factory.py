@@ -5,6 +5,7 @@ from app.services.image_providers.base import ImageProvider
 from app.services.image_providers.cloudflare_flux import CloudflareFlux2DevProvider
 from app.services.image_providers.gemini import GEMINI_IMAGE_DEFAULT_MODEL, GeminiImageProvider
 from app.services.image_providers.ovhcloud import OVHcloudSDXLProvider
+from app.services.image_providers.pollinations import PollinationsImageProvider
 
 
 class ImageProviderConfigurationError(RuntimeError):
@@ -39,13 +40,15 @@ def create_image_provider(provider_name: str | None = None) -> ImageProvider:
             api_key=_clean(settings.gemini_api_key),
             model_id=gemini_image_model_id(),
         )
+    if normalized_name == "pollinations":
+        return PollinationsImageProvider()
     if normalized_name == "cloudflare_workers_ai":
         return CloudflareFlux2DevProvider(
             account_id=settings.cloudflare_account_id,
             api_token=settings.cloudflare_api_token,
         )
     raise ImageProviderConfigurationError(
-        "Unsupported IMAGE_PROVIDER. Supported providers: ovhcloud, google_gemini, cloudflare_workers_ai."
+        "Unsupported IMAGE_PROVIDER. Supported providers: ovhcloud, google_gemini, cloudflare_workers_ai, pollinations."
     )
 
 
@@ -81,6 +84,18 @@ def image_provider_options() -> tuple[list[dict[str, object]], str]:
                 CloudflareFlux2DevProvider.is_valid_account_id(settings.cloudflare_account_id)
                 and (settings.cloudflare_api_token or "").strip()
             ) else "Cloudflare Workers AI credentials are not configured on the server.",
+        },
+        {
+            "provider_id": "pollinations",
+            "model_id": PollinationsImageProvider.model_id,
+            "display_name": "Pollinations · Sana (free, no key)",
+            "configured": bool(getattr(settings, "pollinations_fallback_enabled", True)),
+            "supports_negative_prompt": False,
+            "configuration_message": (
+                "Free last-resort fallback: 1 image per 45 seconds, 768px with a small Pollinations logo."
+                if getattr(settings, "pollinations_fallback_enabled", True)
+                else "Disabled via NEXUS_POLLINATIONS_FALLBACK_ENABLED=false."
+            ),
         },
     ]
     return providers, settings.image_provider
