@@ -1113,9 +1113,13 @@ export async function generateImage(
     if (!response.ok) {
       const detail = typeof result.detail === 'string' ? result.detail : ''
       if (response.status === 429) {
-        const error = new Error(detail || 'Image generation is temporarily rate-limited. Please try again shortly.')
         const retryHeader = response.headers.get('Retry-After')
         const retryAfter = retryHeader === null ? Number.NaN : Number(retryHeader)
+        const wait = Number.isFinite(retryAfter) && retryAfter > 0
+          ? ` Wait about ${retryAfter >= 90 ? `${Math.ceil(retryAfter / 60)} minutes` : `${Math.ceil(retryAfter)} seconds`} and tap Generate again.`
+          : ''
+        const error = new Error((detail
+          || 'The image provider is busy right now (its free limit). Wait a minute and tap Generate again — your prompt is kept.') + wait)
         if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterSeconds = Math.min(86_400, Math.floor(retryAfter))
         throw error
       }

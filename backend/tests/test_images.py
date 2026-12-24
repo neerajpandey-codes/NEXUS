@@ -650,7 +650,7 @@ def test_provider_rate_limit_returns_friendly_429(monkeypatch: pytest.MonkeyPatc
     response = _post_image({"prompt": "A test"})
 
     assert response.status_code == 429
-    assert "rate-limited" in response.json()["detail"]
+    assert "provider is busy" in response.json()["detail"]
 
 
 def test_provider_retry_after_is_returned_to_frontend(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2002,4 +2002,4 @@ def test_selected_variation_preserves_rate_limit_response(
 
     assert response.status_code == 429
     assert response.headers["retry-after"] == "27"
-    assert "rate-limited" in response.json()["detail"]
+    assert "provider is busy" in response.json()["detail"]

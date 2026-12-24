@@ -272,6 +272,19 @@ def generate_chat_reply(
                      fallback_used=index > 0)
             has_next = index + 1 < len(candidates)
             if not has_next or not _is_retryable_provider_failure(error):
+                if index > 0 and isinstance(error, ChatProviderError):
+                    # Every configured provider was tried (selected first,
+                    # then fallbacks). Never surface the last fallback's
+                    # provider-specific wording (e.g. a Gemini config
+                    # error when OpenRouter was selected).
+                    raise ChatProviderError(
+                        error.category, error.provider_status,
+                        "The AI service could not answer right now — every "
+                        "configured provider was tried. Your message is "
+                        "kept; please tap Retry in a few seconds.",
+                        http_status=error.http_status, code=error.code,
+                        retry_after_seconds=error.retry_after_seconds,
+                    ) from None
                 raise
             last_retryable_error = error
             category = error.category if isinstance(error, ChatProviderError) else "timeout"

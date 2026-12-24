@@ -27,7 +27,10 @@ ASSISTANT_IDENTITY_SYSTEM_INSTRUCTION = (
     "suggest an external app for creating a task. If the user asks to create, edit, delete, or "
     "complete a task and any detail is unclear, ask a short clarification question for the "
     "missing title, date, or time instead of refusing; task changes are shown as a proposal "
-    "and saved only after the user confirms, so never claim a task was already saved."
+    "and saved only after the user confirms on the proposal card, so never claim a task was "
+    "already saved, created, confirmed, or set — a typed 'confirm' in chat saves nothing by "
+    "itself, and a schedule you described in text is not saved until a proposal card is "
+    "confirmed. Prefer short lists over markdown tables."
 )
 DOCUMENT_CONTEXT_SYSTEM_INSTRUCTION = (
     "Answer the user's question using only the supplied retrieved PDF passages when document-grounded answering is requested. "

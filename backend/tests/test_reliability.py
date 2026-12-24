@@ -131,3 +131,43 @@ def test_invalid_argument_falls_back_and_health_surfaces(monkeypatch):
     )
     assert status.last_status == "error"
     reset_provider_health()
+
+
+def test_all_providers_fail_gives_friendly_error(monkeypatch):
+    """Manual test: Gemini config wording shown though fallback was tried."""
+    from dataclasses import replace
+
+    import pytest as _pytest
+
+    from app.core.config import settings
+    from app.services import chat_completion
+    from app.services.chat_completion import generate_chat_reply
+    from app.services.chat_providers.base import ChatProviderError
+
+    config = replace(
+        settings, gemini_api_key="test", openrouter_api_key="test",
+        groq_fallback_enabled=False,
+    )
+
+    class Provider:
+        def __init__(self, provider_id):
+            self.provider_id = provider_id
+
+        def generate_reply(self, *_a, **_k):
+            raise ChatProviderError(
+                "invalid_request", 400,
+                "Gemini rejected the request as invalid. Check the server "
+                "request configuration and model compatibility.")
+
+    monkeypatch.setattr(
+        chat_completion, "_create_provider",
+        lambda model, _c, *, gemini_generator: Provider(model.provider_id),
+    )
+    with _pytest.raises(ChatProviderError) as caught:
+        generate_chat_reply(
+            "create them in tasks", model_selection_id=None, history=[],
+            document_context=[], configuration=config, timeout_seconds=60,
+        )
+    assert "Gemini" not in caught.value.safe_message
+    assert "every configured provider was tried" in caught.value.safe_message
+    reset_provider_health()

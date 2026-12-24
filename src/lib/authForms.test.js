@@ -123,7 +123,7 @@ test('login failures return safe messages without provider details', async () =>
     email: 'person@example.com', password: 'password123',
   })
 
-  assert.equal(result.error, 'Email or password is incorrect.')
+  assert.match(result.error, /Email or password is incorrect.*Continue with Google/)
   assert.equal(result.error.includes('private provider detail'), false)
   assert.equal(result.error.includes('token'), false)
 })

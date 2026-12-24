@@ -38,6 +38,20 @@ export default function ChatMarkdown({ content, codeActions = false }) {
       if (block.type === 'pre') return codeActions
         ? <CodeBlock key={key} block={block} blockKey={key} codeActions />
         : <pre key={key} className="overflow-x-auto rounded-lg bg-black/25 p-3 font-mono text-[0.9em] leading-5 text-slate-200"><code>{block.value}</code></pre>
+      if (block.type === 'table') return (
+        <div key={key} className="overflow-x-auto rounded-lg border border-nexus-subtle">
+          <table className="w-full border-collapse text-left text-[0.95em]">
+            <thead><tr className="bg-white/[0.04]">{block.header.map((cell, cellIndex) => (
+              <th key={`${key}-h-${cellIndex}`} className="border-b border-nexus-subtle px-3 py-2 font-semibold text-slate-100">{renderInline(cell, `${key}-h-${cellIndex}`)}</th>
+            ))}</tr></thead>
+            <tbody>{block.rows.map((row, rowIndex) => (
+              <tr key={`${key}-r-${rowIndex}`} className="border-b border-nexus-subtle/50 last:border-0">{row.map((cell, cellIndex) => (
+                <td key={`${key}-r-${rowIndex}-${cellIndex}`} className="px-3 py-2 align-top">{renderInline(cell, `${key}-r-${rowIndex}-${cellIndex}`)}</td>
+              ))}</tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )
       if (block.type === 'heading') return createElement(`h${Math.min(block.depth + 2, 6)}`, { key, className: 'font-semibold text-slate-100' }, renderInline(block.children, key))
       if (block.type === 'unordered-list' || block.type === 'ordered-list') {
         const tag = block.type === 'unordered-list' ? 'ul' : 'ol'

@@ -921,7 +921,9 @@ def test_openrouter_429_is_not_retried_when_retry_after_exceeds_remaining_budget
             "write final answer", model_selection_id="openrouter:org/model:free",
             history=[], document_context=[], configuration=config, timeout_seconds=4,
         )
-    assert raised.value is error
+    # All providers tried: friendly message, category/status preserved.
+    assert raised.value.category == error.category
+    assert "every configured provider was tried" in raised.value.safe_message
     # No in-provider retry (budget), but other configured providers are tried.
     assert calls[0] == "openrouter" and len(calls) >= 2
     assert delays == []

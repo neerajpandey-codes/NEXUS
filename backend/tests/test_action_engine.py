@@ -313,3 +313,92 @@ def test_free_form_plan_retries_once_on_timeout(chat_plan_env, monkeypatch):
     assert generator.call_count == 2
     assert response.json()["action_proposal"]["kind"] == "task_plan"
     assert store.list_tasks(USER_A) == []
+
+
+# --- Owner manual live-test regressions (2026-12-24 screenshots) -----------
+
+def test_named_as_title_strips_time_clause():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.services.action_engine import parse_explicit_task_create
+
+    now = datetime(2026, 12, 24, 18, 56, tzinfo=ZoneInfo("Asia/Kolkata"))
+    result = parse_explicit_task_create(
+        "make a task for me named as dsa practise ,time 7 pm tommorow",
+        timezone_name="Asia/Kolkata", now=now)
+    assert result is not None
+    _text, _decision, proposal = result
+    assert proposal.title == "Dsa practise"
+    assert proposal.due_at.isoformat().startswith("2026-12-25T19:00")
+
+
+def test_numbered_schedule_is_deterministic_plan():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.services.action_engine import (
+        is_task_plan_candidate, parse_explicit_plan)
+
+    message = (
+        "okay now make a complete days schedule in which the tasks are "
+        "these 1- recurssion 2-recursion2 3-sorting 4-hashing "
+        "make sure toh create these task for same time 7pm")
+    assert is_task_plan_candidate(message)
+    now = datetime(2026, 12, 24, 18, 59, tzinfo=ZoneInfo("Asia/Kolkata"))
+    result = parse_explicit_plan(
+        message, timezone_name="Asia/Kolkata", now=now)
+    assert result is not None
+    text, decision, proposal = result
+    assert decision == "proposal" and proposal is not None
+    assert [task.title for task in proposal.tasks] == [
+        "Recurssion", "Recursion2", "Sorting", "Hashing"]
+    dues = [task.due_at.isoformat() for task in proposal.tasks]
+    assert dues[0].startswith("2026-12-25T19:00")
+    assert dues[3].startswith("2026-12-28T19:00")
+    assert "Nothing has been saved yet" in text
+
+
+def test_vague_week_schedule_clarifies_without_model(chat_plan_env, monkeypatch):
+    from unittest.mock import Mock
+
+    chat_route, store = chat_plan_env
+    generator = Mock(side_effect=AssertionError("model must not be called"))
+    monkeypatch.setattr(chat_route, "generate_chat_reply", generator)
+    response = _post_chat({
+        "message": "okay so i want a complete week schedule so make a task for me",
+        "timezone": "Asia/Kolkata",
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "action_proposal" not in body
+    assert "Tell me the tasks" in body["response"]
+    assert store.list_tasks(USER_A) == []
+
+
+def test_typed_confirm_rebuilds_proposal_not_saved_claim(chat_plan_env, monkeypatch):
+    from unittest.mock import Mock
+
+    chat_route, store = chat_plan_env
+    generator = Mock(side_effect=AssertionError("model must not be called"))
+    monkeypatch.setattr(chat_route, "generate_chat_reply", generator)
+    original = (
+        "make a complete days schedule tasks are 1- recursion "
+        "2-recursion2 3-sorting 4-hashing make sure toh create these "
+        "task for same time 7pm")
+    for follow_up in ("confirm", "create them in tasks"):
+        response = _post_chat({
+            "message": follow_up,
+            "timezone": "Asia/Kolkata",
+            "history": [
+                {"role": "user", "content": original},
+                {"role": "assistant",
+                 "content": "Confirm if you'd like me to save these four tasks."},
+            ],
+        })
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["action_proposal"]["kind"] == "task_plan"
+        assert len(body["action_proposal"]["tasks"]) == 4
+        assert "Nothing was saved" in body["response"]
+    assert store.list_tasks(USER_A) == []  # typed words save nothing

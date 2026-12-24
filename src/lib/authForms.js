@@ -20,7 +20,9 @@ export function safeAuthError(error, mode) {
   const combined = `${code} ${message}`
 
   if (/invalid_login_credentials|invalid login credentials|email or password is incorrect/.test(combined)) {
-    return 'Email or password is incorrect.'
+    // Generic on purpose (no account enumeration): a Google-created
+    // account has no password, so guide to the Google button too.
+    return 'Email or password is incorrect. If you signed up with Google, use “Continue with Google” below instead.'
   }
   if (/email_not_confirmed|email not confirmed/.test(combined)) {
     return 'Confirm your email address before signing in.'

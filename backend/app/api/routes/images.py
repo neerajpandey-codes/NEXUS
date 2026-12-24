@@ -549,7 +549,8 @@ def _generate_and_persist(
         )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Image generation is temporarily rate-limited. Please try again shortly.",
+            detail="The image provider is busy right now (its free limit). "
+            "Wait a minute and tap Generate again — your prompt is kept.",
             headers={"Retry-After": str(error.retry_after_seconds)}
             if error.retry_after_seconds is not None
             else None,

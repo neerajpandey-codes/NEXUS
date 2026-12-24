@@ -63,12 +63,16 @@ from app.services.action_engine import (
     ACTION_PLAN_INSTRUCTION,
     build_memory_proposal,
     build_task_status_proposal,
+    SCHEDULE_CLARIFICATION,
+    is_schedule_confirmation,
     is_task_plan_candidate,
+    is_vague_schedule_request,
     memory_save_content,
     parse_explicit_plan,
     parse_explicit_task_create,
     parse_task_plan_output,
     pending_action_request,
+    pending_schedule_request,
     task_status_target,
 )
 from app.services.image_providers.ovhcloud import OVHcloudSDXLProvider
@@ -358,7 +362,40 @@ def post_chat(
             pending_delete_request = pending_task_delete_request(request.history)
             is_delete_follow_up = pending_delete_request is not None
             agenda_scope = task_agenda_scope(request.message)
-            if is_next_task_request(request.message) and not is_delete_follow_up \
+            schedule_follow_up = (
+                pending_schedule_request(request.history)
+                if is_schedule_confirmation(request.message) else None
+            )
+            if schedule_follow_up is not None:
+                # Typed "confirm"/"create them" after a schedule discussed
+                # in chat: nothing was saved by the words alone. Rebuild a
+                # real proposal card from the original request, or clarify.
+                confirm_timezone = request.timezone or "UTC"
+                try:
+                    confirm_now = datetime.now(resolve_user_timezone(confirm_timezone))
+                except TaskAssistantParseError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail={
+                            "code": "invalid_task_timezone",
+                            "message": "Your time zone could not be validated. Check your device time-zone setting and try again.",
+                        },
+                    ) from None
+                rebuilt = parse_explicit_plan(
+                    schedule_follow_up,
+                    timezone_name=confirm_timezone, now=confirm_now,
+                )
+                if rebuilt is not None and rebuilt[2] is not None:
+                    response_text, _decision, action_proposal = rebuilt
+                    response_text = (
+                        "Nothing was saved by that message alone — here is "
+                        "the proposal card. " + response_text
+                    )
+                else:
+                    response_text = (
+                        "Nothing has been saved yet. " + SCHEDULE_CLARIFICATION
+                    )
+            elif is_next_task_request(request.message) and not is_delete_follow_up \
                     and pending_task_edit_request(request.history) is None:
                 next_timezone = request.timezone or "UTC"
                 try:
@@ -463,6 +500,12 @@ def post_chat(
                     try:
                         if explicit_plan is not None:
                             response_text, decision, action_proposal = explicit_plan
+                        elif is_vague_schedule_request(request.message):
+                            # No concrete steps: clarify deterministically
+                            # instead of a model call that can time out.
+                            response_text = SCHEDULE_CLARIFICATION
+                            decision = "clarification"
+                            action_proposal = None
                         else:
                             # Free-form plan: model path with one retry on
                             # provider timeout before giving up.

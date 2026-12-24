@@ -31,3 +31,17 @@ test('renders raw HTML as text and rejects unsafe Markdown links', () => {
   assert.equal(blocks[0].children[0].value, '<svg>hello</svg> ')
   assert.equal(blocks[0].children[1].type, 'text')
 })
+
+test('renders pipe tables, including collapsed one-line tables', () => {
+  const blocks = parseChatMarkdown(
+    '| Day | Task | Time | |---|---|---| | Tomorrow | Recursion | 7:00 PM | | Next day | Sorting | 7:00 PM |')
+  const table = blocks.find((block) => block.type === 'table')
+  assert.ok(table)
+  assert.deepEqual(table.header.map((cell) => cell[0].value), ['Day', 'Task', 'Time'])
+  assert.equal(table.rows.length, 2)
+  assert.equal(table.rows[0][1][0].value, 'Recursion')
+
+  const multiline = parseChatMarkdown('| A | B |\n|---|---|\n| 1 | 2 |')
+  assert.equal(multiline[0].type, 'table')
+  assert.equal(multiline[0].rows[0][0][0].value, '1')
+})

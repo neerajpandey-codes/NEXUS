@@ -46,11 +46,17 @@ _MEMORY_SAVE_PATTERNS = (
     re.compile(r"^\s*(?:please\s+)?remember\s+(?P<content>(?:i|my|me)\b.+)$", re.I | re.S),
 )
 
-# "plan my exam week: ...", "make a study plan for ...", "create a plan ..."
+# "plan my exam week: ...", "make a study plan for ...", "create a plan ...",
+# "make a complete days schedule ...", "i want a complete week schedule ..."
 _TASK_PLAN_PATTERNS = (
     re.compile(r"^\s*(?:please\s+)?plan\s+(?:my|the|a|an|out)\b", re.I),
     re.compile(r"^\s*(?:please\s+)?(?:make|create|build|prepare)\s+(?:me\s+)?(?:a\s+)?(?:\w+\s+)?plan\b", re.I),
     re.compile(r"^\s*(?:please\s+)?(?:could\s+you|can\s+you|would\s+you)\s+(?:please\s+)?(?:plan|make\s+(?:me\s+)?a\s+plan)\b", re.I),
+    re.compile(
+        r"\b(?:make|create|build|prepare|give\s+me|i\s+want|i\s+need|want|need)\b"
+        r"[^.!?]*\b(?:schedule|plan)\b", re.I),
+    re.compile(r"\b(?:week|weekly|day|days|daily)\s+schedule\b", re.I),
+    re.compile(r"\bschedule\b[^.!?]*\b(?:tasks?|create|make)\b", re.I),
 )
 
 ACTION_PLAN_MAX_TASKS = 10
@@ -82,8 +88,90 @@ def memory_save_content(message: str) -> str | None:
     return None
 
 
+_NUMBERED_ITEM_RE = re.compile(r"(?:^|\s)(\d{1,2})\s*[-.)]\s*\S")
+
+
+def numbered_schedule_items(message: str) -> list[str]:
+    """Extract titles from a numbered list, inline or one per line.
+
+    "1- recursion 2-recursion2 3-sorting 4-hashing make sure toh create
+    these task for same time 7pm" -> the four titles only; the trailing
+    instruction clause is not part of the last title.
+    """
+    text = " " + " ".join(str(message).split()) + " "
+    matches = list(re.finditer(r"(?:^|\s)(\d{1,2})\s*[-.)]\s*", text))
+    if len(matches) < 2:
+        return []
+    items: list[str] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        chunk = text[match.end():end]
+        chunk = re.split(
+            r"\b(?:make\s+sure|create\s+(?:these|them|all)|add\s+(?:these|them)"
+            r"|same\s+time|for\s+(?:the\s+)?same\s+time)\b",
+            chunk, flags=re.I)[0]
+        title = " ".join(chunk.split()).strip(" -–—:;,.")
+        if title:
+            items.append(title[:1].upper() + title[1:])
+    return items if 2 <= len(items) <= ACTION_PLAN_MAX_TASKS else []
+
+
 def is_task_plan_candidate(message: str) -> bool:
-    return any(pattern.search(message) for pattern in _TASK_PLAN_PATTERNS)
+    if any(pattern.search(message) for pattern in _TASK_PLAN_PATTERNS):
+        return True
+    return bool(numbered_schedule_items(message)) and bool(
+        re.search(r"\b(?:schedule|plan|tasks?|create|make)\b", message, re.I))
+
+
+def is_vague_schedule_request(message: str) -> bool:
+    """A schedule/plan ask with no concrete steps to parse.
+
+    Answered with a deterministic clarification instead of a model call
+    that can time out ("i want a complete week schedule so make a task
+    for me").
+    """
+    if not is_task_plan_candidate(message):
+        return False
+    if numbered_schedule_items(message) or ":" in message:
+        return False
+    if message.count(",") + message.count(";") >= 2:
+        return False
+    # Only bare schedule asks clarify deterministically; a free-form plan
+    # with real detail ("make a study plan for my exams next week") still
+    # goes to the model path.
+    return bool(re.search(r"\bschedule\b", message, re.I))
+
+
+SCHEDULE_CLARIFICATION = (
+    "I can build that schedule as tasks for your review. Tell me the tasks "
+    "and when each should happen — for example: “1. Recursion 2. Sorting "
+    "3. Hashing, same time 7 PM” or “maths Monday 7 AM, physics Tuesday "
+    "7 AM”. Nothing is saved until you confirm the proposal."
+)
+
+
+_CONFIRMATION_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:confirm|confirmed|yes|yeah|yep|ok|okay|haan|ha|"
+    r"create\s+(?:them|these|it|all)(?:\s+in\s+(?:my\s+)?tasks?)?|"
+    r"save\s+(?:them|these|it|all)|add\s+(?:them|these|it|all)"
+    r"(?:\s+in\s+(?:my\s+)?tasks?)?|do\s+it|go\s+ahead)"
+    r"\s*[.!]*\s*$", re.I)
+
+
+def is_schedule_confirmation(message: str) -> bool:
+    """Typed confirm/create-them follow-up (no proposal card was shown)."""
+    return bool(_CONFIRMATION_RE.match(message.strip()))
+
+
+def pending_schedule_request(history) -> str | None:
+    """Most recent user schedule request a typed confirmation refers to."""
+    for turn in reversed(list(history or [])):
+        if getattr(turn, "role", None) != "user":
+            continue
+        content = getattr(turn, "content", "") or ""
+        if numbered_schedule_items(content) or is_task_plan_candidate(content):
+            return content
+    return None
 
 
 def pending_action_request(history) -> str | None:
@@ -346,6 +434,62 @@ def parse_explicit_plan(
     """
     if not is_task_plan_candidate(message):
         return None
+    numbered = numbered_schedule_items(message)
+    if numbered:
+        zone = resolve_user_timezone(timezone_name)
+        local_now = now.astimezone(zone)
+        shared = _parse_plan_item(
+            re.sub(r"(?:^|\s)\d{1,2}\s*[-.)]\s*[^\s]+", " ", message),
+            today=local_now.date(), now=local_now)
+        # Shared clock time from the instruction ("same time 7pm"); a
+        # missing time defaults to 9:00 AM, shown in the proposal.
+        shared_time = None
+        time_match = _TIME_RE.search(message)
+        if time_match:
+            if time_match.group(3):
+                hour = int(time_match.group(1)) % 12
+                if time_match.group(3).lower() == "pm":
+                    hour += 12
+                shared_time = time(hour, int(time_match.group(2) or 0))
+            else:
+                shared_time = time(int(time_match.group(4)), int(time_match.group(5)))
+        defaulted = shared_time is None
+        shared_time = shared_time or DEFAULT_PLAN_TIME
+        start = local_now.date() + timedelta(days=1)
+        if shared and shared[1] is not None and (
+                _RELATIVE_DAY_RE.search(message) or _WEEKDAY_RE.search(message)
+                or _ISO_DATE_RE.search(message) or _MONTH_DATE_RE.search(message)):
+            start = shared[1]
+        plan_tasks = []
+        for offset, title in enumerate(numbered):
+            due_at = _local_due_at(
+                (start + timedelta(days=offset)).isoformat(),
+                shared_time.isoformat(timespec="minutes"), timezone_name)
+            if due_at is None:
+                return (
+                    "One schedule step falls on a daylight-saving clock change. "
+                    "Please choose a different time for that step.",
+                    "clarification", None,
+                )
+            plan_tasks.append(ActionPlanTask(
+                title=title, description="", due_at=due_at,
+                timezone=timezone_name))
+        proposal = ActionProposalResponse(
+            kind="task_plan",
+            summary=f"Schedule: {len(plan_tasks)} tasks",
+            confirmation_key=uuid4(),
+            plan_title="Schedule",
+            tasks=plan_tasks,
+        )
+        note = (" No time was given, so I set 9:00 AM — check it in the "
+                "proposal before confirming." if defaulted else "")
+        return (
+            f"I prepared a schedule with {len(plan_tasks)} tasks on "
+            f"consecutive days starting {start.isoformat()}.{note} Review "
+            "every task and confirm before I create them. Nothing has "
+            "been saved yet.",
+            "proposal", proposal,
+        )
     head, separator, body = message.partition(":")
     if not separator:
         if message.count(",") + message.count(";") < 2:
@@ -515,7 +659,9 @@ _NAMED_TITLE_RE = re.compile(
     r"|named\s+|called\s+"
     r"|title\s+(?:is\s+|as\s+|:)?\s*)"
     r"(?P<title>.+?)"
-    r"(?=\s+(?:the\s+)?time\s+(?:should\s+be|is)\b"
+    r"(?=\s*,\s*(?:the\s+)?time\b"
+    r"|\s+(?:the\s+)?time\s+(?:should\s+be|is|\d)"
+    r"|\s*,\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
     r"|\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
     r"|\s+(?:for\s+|on\s+)?(?:today|aaj|tomorrow|tommarow|tommorow|tomorow|tommorrow|kal)\b"
     r"|\s+(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
@@ -530,6 +676,13 @@ def _extract_named_title(text: str) -> str | None:
     if not match:
         return None
     title = " ".join(match.group("title").split()).strip(" -–—:;,.'\"")
+    # Belt and braces: drop any scheduling tail that still slipped in,
+    # e.g. "dsa practise ,time 7 pm" -> "dsa practise".
+    title = re.split(
+        r"\s*,\s*(?:the\s+)?time\b|\s+(?:the\s+)?time\s+(?:should\s+be|is|\d)"
+        r"|\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b",
+        title, flags=re.I)[0].strip(" -–—:;,.'\"")
+    title = re.sub(r"^as\s+", "", title, flags=re.I).strip()
     if not title or len(title) > 160 or title.casefold() in {"task", "a task"}:
         return None
     return title[:1].upper() + title[1:]
