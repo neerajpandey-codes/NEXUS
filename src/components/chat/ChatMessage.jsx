@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { AlertCircle, Check, Command, Copy, Sparkles, Square, Volume2 } from 'lucide-react'
+import { AlertCircle, Check, Command, Copy, RotateCcw, Sparkles, Square, Volume2 } from 'lucide-react'
 import { useState } from 'react'
 import { normalizeSources } from '../../lib/sources.js'
 import ChatMarkdown from './ChatMarkdown.jsx'
@@ -8,7 +8,7 @@ import TaskEditProposalCard from './TaskEditProposalCard.jsx'
 import TaskDeleteProposalCard from './TaskDeleteProposalCard.jsx'
 import ActionProposalCard from './ActionProposalCard.jsx'
 
-export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit, onConfirmTaskDelete, onCancelTaskDelete, onConfirmAction, onCancelAction, voiceOutputEnabled = true, isSpeaking = false, onToggleSpeak }) {
+export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit, onConfirmTaskDelete, onCancelTaskDelete, onConfirmAction, onCancelAction, voiceOutputEnabled = true, isSpeaking = false, onToggleSpeak, onRetry }) {
   const [copied, setCopied] = useState(false)
   const isAssistant = message.role === 'assistant'
   const sources = isAssistant ? normalizeSources(message.sources) : []
@@ -35,6 +35,11 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
         <div className={`text-left text-[15px] leading-7 ${isAssistant ? message.isError ? 'rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-rose-200' : 'text-slate-200' : 'inline-block whitespace-pre-wrap rounded-3xl bg-nexus-elevated px-4 py-2.5 text-slate-100'}`}>
           {isAssistant && message.isError && <AlertCircle aria-hidden="true" size={14} className="mb-2 text-rose-300" />}
           {isAssistant ? <ChatMarkdown content={message.content} /> : message.content}
+          {isAssistant && message.isError && message.retryContent && onRetry && (
+            <button type="button" onClick={() => onRetry(message)} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-rose-300/25 px-3 text-xs font-medium text-rose-100 transition hover:bg-rose-300/10">
+              <RotateCcw size={13} aria-hidden="true" /> Retry
+            </button>
+          )}
         </div>
         {isAssistant && message.taskProposal && <TaskProposalCard
           proposal={message.taskProposal}

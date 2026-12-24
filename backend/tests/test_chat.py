@@ -320,6 +320,7 @@ def test_chat_returns_safe_provider_error(monkeypatch: pytest.MonkeyPatch) -> No
         "code": "gemini_provider_error",
         "category": "provider_overloaded",
         "provider_status": 503,
+        "retryable": True,
         "message": "Gemini is temporarily busy. Please try again shortly.",
     }
 
@@ -374,7 +375,9 @@ def test_chat_returns_timeout_error(monkeypatch: pytest.MonkeyPatch) -> None:
     response = post_chat({"message": "Hello"})
 
     assert response.status_code == 504
-    assert "too long" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert detail["category"] == "timeout" and detail["retryable"] is True
+    assert "too long" in detail["message"]
 
 
 def test_sdk_adapter_uses_configured_model_and_timeout(monkeypatch: pytest.MonkeyPatch) -> None:

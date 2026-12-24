@@ -212,6 +212,13 @@ class ChatProviderInfo(BaseModel):
     display_name: str
     configured: bool
     configuration_message: str
+    # Last-known outcome from real requests in this process (not a live
+    # probe; None until the provider is actually used after startup).
+    last_status: Literal["ok", "error"] | None = None
+    last_category: str | None = None
+    last_latency_ms: int | None = None
+    last_fallback_used: bool = False
+    last_checked_at: str | None = None
 
 
 class ChatModelRegistryResponse(BaseModel):

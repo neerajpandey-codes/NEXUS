@@ -31,6 +31,7 @@ from app.services.guest_chat_quota import (
     GuestChatQuotaExhausted,
     guest_chat_quota_store,
 )
+from app.services.provider_health import provider_health_snapshot
 from app.services.owner_profile import owner_context_instruction, owner_profile_store, resolve_owner_user_id
 from app.services.task_store import workspace_store
 from app.services.task_assistant import (
@@ -124,7 +125,10 @@ def get_chat_model_registry(
             capabilities=list(model.capabilities),
             configured=model.configured,
         ) for model in registry.models],
-        providers=[ChatProviderInfo(**provider) for provider in registry.providers],
+        providers=[
+            ChatProviderInfo(**provider, **provider_health_snapshot().get(provider["provider_id"], {}))
+            for provider in registry.providers
+        ],
         default_model_id=registry.default_model_id,
     )
 
@@ -739,7 +743,12 @@ def post_chat(
         except ChatProviderTimeoutError:
             raise HTTPException(
                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                detail="The AI service took too long to respond. Please try again.",
+                detail={
+                    "code": "provider_timeout",
+                    "category": "timeout",
+                    "retryable": True,
+                    "message": "The AI service took too long to respond. Your message is kept \u2014 please retry.",
+                },
             ) from None
         except ChatProviderError as error:
             raise HTTPException(
@@ -748,6 +757,11 @@ def post_chat(
                     "code": error.code,
                     "category": error.category,
                     "provider_status": error.provider_status,
+                    "retryable": error.category in {
+                        "rate_limited", "quota_exhausted", "provider_overloaded",
+                        "provider_unavailable", "network_error", "empty_response",
+                        "provider_error", "provider_timeout", "unavailable", "timeout",
+                    },
                     "message": error.safe_message,
                 },
             ) from None

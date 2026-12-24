@@ -357,7 +357,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
       : conversation))
   }
 
-  const sendMessage = async (content) => {
+  const sendMessage = async (content, { retryOfErrorId = null } = {}) => {
     if (!activeConversation || typingId !== null || requestControllerRef.current) return
     if (modelsLoading || !activeModelId) {
       setLaunchNotice(modelSnapshot?.error || (preferredModelId && !preferredModelAvailable
@@ -366,13 +366,22 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
       return
     }
     const conversationId = activeId
-    const history = getConversationContext(activeConversation.messages)
+    // Retry: history excludes the failed error and the already-shown user
+    // message, so nothing is duplicated in context or on screen.
+    const historySource = retryOfErrorId
+      ? activeConversation.messages.filter((item) => item.id !== retryOfErrorId && !item.isError).slice(0, -1)
+      : activeConversation.messages
+    const history = getConversationContext(historySource)
     persistenceEnabledRef.current = true
     const controller = new AbortController()
     requestControllerRef.current = controller
     const now = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     const userMessage = { id: `message-${Date.now()}`, role: 'user', content, time: now }
-    setConversations((current) => current.map((conversation) => conversation.id === conversationId
+    if (retryOfErrorId) {
+      setConversations((current) => current.map((conversation) => conversation.id === conversationId
+        ? { ...conversation, messages: conversation.messages.filter((item) => item.id !== retryOfErrorId) }
+        : conversation))
+    } else setConversations((current) => current.map((conversation) => conversation.id === conversationId
       ? {
           ...conversation,
           isDemo: false,
@@ -460,9 +469,11 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
       const assistantMessage = {
         id: `message-${Date.now()}-assistant-error`,
         role: 'assistant',
-        content: error.message || 'NEXUS could not get a response right now. Please try again.',
+        content: error.message || 'NEXUS could not get a response right now. Your message is kept \u2014 tap Retry.',
         time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
         isError: true,
+        errorCategory: error.category ?? 'unavailable',
+        retryContent: error.retryable === false ? null : content,
       }
       setConversations((current) => appendConversationMessage(current, conversationId, assistantMessage))
     } finally {
@@ -682,6 +693,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
                     voiceOutputEnabled={preferences.voice?.outputEnabled !== false}
                     isSpeaking={speakingMessageId === message.id}
                     onToggleSpeak={toggleSpeakMessage}
+                    onRetry={(message) => message.retryContent && sendMessage(message.retryContent, { retryOfErrorId: message.id })}
                   />)}
                   {isTyping && <ChatTypingIndicator />}
                 </>

@@ -1,8 +1,10 @@
 """Resolve and invoke chat provider adapters without route-level provider logic."""
 
+import json
 import logging
 import re
 import time
+import uuid
 
 from app.core.config import Settings, settings
 from app.schemas.chat import ChatHistoryTurn, DocumentContext
@@ -20,6 +22,7 @@ from app.services.chat_providers.openai_compatible import (
     OpenRouterChatProvider,
     validate_openai_base_url,
 )
+from app.services.provider_health import record_provider_outcome
 from app.services.gemini_chat import GeminiProviderError, GeminiTimeoutError, generate_gemini_reply
 from app.services.tavily_search import TavilySearchResult
 
@@ -58,6 +61,20 @@ def _create_provider(model, configuration: Settings, *, gemini_generator):
             timeout_seconds=configuration.openrouter_timeout_seconds,
         )
     raise ChatModelSelectionError("The selected chat model is not supported by this server.", status_code=422, category="unknown_model")
+
+
+def _observe(request_id, candidate, *, outcome, category=None, latency_ms=None, fallback_used=False):
+    """Structured log + last-known health. Never logs content or secrets."""
+    record_provider_outcome(
+        candidate.provider_id, ok=outcome == "ok", category=category,
+        latency_ms=latency_ms, fallback_used=fallback_used,
+    )
+    logger.info("chat_provider_event %s", json.dumps({
+        "request_id": request_id, "provider": candidate.provider_id,
+        "model": candidate.model_id, "outcome": outcome,
+        "category": category, "latency_ms": latency_ms,
+        "fallback_used": bool(fallback_used),
+    }, separators=(",", ":")))
 
 
 def _is_retryable_provider_failure(error: Exception) -> bool:
@@ -107,6 +124,7 @@ def generate_chat_reply(
     candidates = candidates[:max_candidates]
     per_attempt_budget = max(minimum_attempt_budget, total_budget // len(candidates))
     deadline = time.monotonic() + total_budget
+    request_id = uuid.uuid4().hex[:12]
     last_retryable_error: Exception | None = None
 
     for index, candidate in enumerate(candidates):
@@ -121,6 +139,7 @@ def generate_chat_reply(
         if attempt_budget < minimum_attempt_budget:
             raise ChatProviderTimeoutError from last_retryable_error
         provider = _create_provider(candidate, configuration, gemini_generator=gemini_generator)
+        attempt_started = time.monotonic()
         attempt_deadline = min(deadline, time.monotonic() + attempt_budget)
         try:
             reply = provider.generate_reply(
@@ -140,11 +159,18 @@ def generate_chat_reply(
                     if index + 1 >= len(candidates):
                         raise
                     last_retryable_error = validation_error
+                    _observe(request_id, candidate, outcome="error",
+                             category="invalid_structured_output",
+                             latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                             fallback_used=index > 0)
                     logger.warning(
                         "Chat provider fallback provider=%s category=invalid_structured_output",
                         candidate.provider_id,
                     )
                     continue
+            _observe(request_id, candidate, outcome="ok",
+                     latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                     fallback_used=index > 0)
             return reply
         except (GeminiProviderError, GeminiTimeoutError, ChatProviderError, ChatProviderTimeoutError) as error:
             if (
@@ -173,7 +199,7 @@ def generate_chat_reply(
                     )
                     if retry_budget >= OPENROUTER_RATE_LIMIT_MIN_RETRY_BUDGET_SECONDS:
                         try:
-                            return provider.generate_reply(
+                            retry_reply = provider.generate_reply(
                                 message,
                                 history=history,
                                 document_context=document_context,
@@ -183,12 +209,20 @@ def generate_chat_reply(
                                 model_id=candidate.model_id,
                                 timeout_seconds=retry_budget,
                             )
+                            _observe(request_id, candidate, outcome="ok",
+                                     latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                                     fallback_used=index > 0)
+                            return retry_reply
                         except (GeminiProviderError, GeminiTimeoutError, ChatProviderError, ChatProviderTimeoutError) as retry_error:
                             error = retry_error
                 else:
                     logger.info(
                         "Chat provider rate-limit retry provider=openrouter outcome=skipped insufficient_deadline=true"
                     )
+            _observe(request_id, candidate, outcome="error",
+                     category=error.category if isinstance(error, ChatProviderError) else "timeout",
+                     latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                     fallback_used=index > 0)
             has_next = index + 1 < len(candidates)
             if not has_next or not _is_retryable_provider_failure(error):
                 raise

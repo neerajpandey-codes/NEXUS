@@ -13,6 +13,33 @@ export class ApiConfigurationError extends Error {
   }
 }
 
+export class ChatRequestError extends Error {
+  constructor(message, { category = 'unavailable', retryable = true } = {}) {
+    super(message)
+    this.name = 'ChatRequestError'
+    this.category = category
+    this.retryable = retryable
+  }
+}
+
+const CHAT_ERROR_MESSAGES = {
+  timeout: 'The AI took too long to respond. Your message is kept \u2014 tap Retry.',
+  provider_timeout: 'The AI took too long to respond. Your message is kept \u2014 tap Retry.',
+  rate_limited: 'The AI provider is rate-limited right now. Wait a few seconds, then tap Retry.',
+  quota_exhausted: 'The AI provider quota is exhausted right now. Try another model, or retry later.',
+  provider_overloaded: 'The AI provider is overloaded right now. Wait a few seconds, then tap Retry.',
+  provider_unavailable: 'The AI provider is unavailable right now. Your message is kept \u2014 tap Retry.',
+  unavailable: 'The AI provider is unavailable right now. Your message is kept \u2014 tap Retry.',
+  network_error: 'Could not reach the AI provider. Check your connection, then tap Retry.',
+  invalid_structured_output: 'The AI returned an invalid response. Tap Retry to ask again.',
+  empty_response: 'The AI returned an empty response. Tap Retry to ask again.',
+}
+
+export function friendlyChatError(category, fallbackMessage) {
+  return CHAT_ERROR_MESSAGES[category] || fallbackMessage
+    || 'NEXUS could not get a response right now. Your message is kept \u2014 tap Retry.'
+}
+
 /** Resolve public Vite API configuration without ever echoing its value in errors. */
 export function resolveApiConfiguration({ value, mode = 'development' } = {}) {
   const production = mode === 'production'
@@ -330,6 +357,11 @@ export async function fetchChatModelRegistry({ signal, request = authenticatedFe
     providers: result.providers.map((provider) => ({
       providerId: provider.provider_id, displayName: provider.display_name,
       configured: provider.configured, configurationMessage: provider.configuration_message,
+      lastStatus: provider.last_status ?? null,
+      lastCategory: provider.last_category ?? null,
+      lastLatencyMs: provider.last_latency_ms ?? null,
+      lastFallbackUsed: provider.last_fallback_used === true,
+      lastCheckedAt: provider.last_checked_at ?? null,
     })),
     defaultModelId: result.default_model_id,
   }
@@ -810,9 +842,9 @@ export async function sendChatMessage(
         signal: controller.signal,
       })
     } catch (error) {
-      if (timedOut) throw new Error('NEXUS took too long to respond. Please try again.')
+      if (timedOut) throw new ChatRequestError(friendlyChatError('timeout'), { category: 'timeout' })
       if (signal?.aborted || error instanceof ApiConfigurationError) throw error
-      throw new Error('Could not reach the NEXUS backend. Check that it is running and try again.')
+      throw new ChatRequestError(friendlyChatError('network_error'), { category: 'network_error' })
     }
 
     let result
@@ -826,7 +858,7 @@ export async function sendChatMessage(
     if (!response.ok) {
       const detail = result.detail
       if (typeof detail === 'string' && detail.trim()) throw new Error(detail)
-      if (detail && typeof detail === 'object') {
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
         if (detail.code === 'guest_chat_quota_exhausted' || detail.code === 'guest_chat_quota_busy') {
           const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '', 10) || null
           const baseMessage = typeof detail.message === 'string'
@@ -841,10 +873,12 @@ export async function sendChatMessage(
             Number.isInteger(detail.limit) && detail.limit > 0 ? detail.limit : null,
           )
         }
-        const message = typeof detail.message === 'string' ? detail.message : ''
-        const category = typeof detail.category === 'string' ? detail.category.replaceAll('_', ' ') : ''
-        const providerStatus = Number.isInteger(detail.provider_status) ? ` (HTTP ${detail.provider_status})` : ''
-        if (message) throw new Error(`${category ? `${category}${providerStatus}: ` : ''}${message}`)
+        const category = typeof detail.category === 'string' ? detail.category : 'unavailable'
+        const backendMessage = typeof detail.message === 'string' ? detail.message : ''
+        throw new ChatRequestError(
+          CHAT_ERROR_MESSAGES[category] || backendMessage || friendlyChatError(category),
+          { category, retryable: detail.retryable !== false },
+        )
       }
       if (Array.isArray(detail)) {
         const messages = detail

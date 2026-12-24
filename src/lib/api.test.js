@@ -1060,7 +1060,7 @@ test('sendChatMessage presents structured backend errors readably', async () => 
 
   await assert.rejects(
     sendChatMessage('Hello'),
-    /provider overloaded \(HTTP 503\): Temporary high demand\. Please retry\./,
+    (error) => error.category === 'provider_overloaded' && error.retryable === true && /overloaded right now/.test(error.message),
   )
 })
 

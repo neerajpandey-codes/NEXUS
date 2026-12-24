@@ -713,6 +713,7 @@ def _fallback_settings():
         groq_free_tier_confirmed=True,
         groq_fallback_enabled=True,
         openrouter_api_key="openrouter-test", openrouter_model="org/model:free", openrouter_timeout_seconds=30,
+        tavily_api_key="tavily-test",
     )
 
 
