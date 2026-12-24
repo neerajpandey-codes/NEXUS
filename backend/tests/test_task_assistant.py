@@ -35,6 +35,8 @@ from app.services.task_assistant import (
     select_task_edit_candidates,
     task_agenda_scope,
 )
+from app.services.action_engine import parse_explicit_task_create
+from app.services.chat_providers.gemini import ASSISTANT_IDENTITY_SYSTEM_INSTRUCTION
 from app.services.task_store import UserWorkspaceStore
 from app.services.tavily_search import TavilySearchResult
 
@@ -130,6 +132,50 @@ def test_direct_task_creation_request_is_marked_as_explicit():
     message = "Create a task to practise DSA tomorrow at 6 PM."
     assert is_task_intent_candidate(message)
     assert is_explicit_task_creation_request(message)
+
+
+@pytest.mark.parametrize("message", [
+    # Live miss 2026-12-24: "make" was not in the intent gate and the
+    # typo'd "tommarow" was not a relative day, so this fell to free chat.
+    "make a task for tommarow give it a name as nexus launching process time should be 7 pm",
+    "set a task called Gym session kal at 6 am",
+    "create a task named Revision tomorrow time should be 8 pm",
+    "could you make a task called Launch checklist for tomorrow at 9 am",
+])
+def test_make_set_task_variants_are_explicit_candidates(message):
+    assert is_task_intent_candidate(message)
+    assert is_explicit_task_creation_request(message)
+
+
+@pytest.mark.parametrize("message,title,due", [
+    (
+        "make a task for tommarow give it a name as nexus launching process time should be 7 pm",
+        "Nexus launching process", "2026-12-25T19:00:00+05:30",
+    ),
+    ("set a task called Gym session kal at 6 am",
+     "Gym session", "2026-12-25T06:00:00+05:30"),
+    ("create a task named Revision tomorrow time should be 8 pm",
+     "Revision", "2026-12-25T20:00:00+05:30"),
+    ("make a task for tommorow, name it DSA practice at 7 pm",
+     "DSA practice", "2026-12-25T19:00:00+05:30"),
+    ("could you make a task called Launch checklist for tomorrow at 9 am",
+     "Launch checklist", "2026-12-25T09:00:00+05:30"),
+])
+@pytest.mark.skipif(not HAS_IANA_TZDATA, reason="IANA time-zone data is unavailable in this test environment")
+def test_deterministic_task_create_named_title_and_typo_dates(message, title, due):
+    now = datetime(2026, 12, 24, 18, 23, tzinfo=ZoneInfo("Asia/Kolkata"))
+    result = parse_explicit_task_create(message, timezone_name="Asia/Kolkata", now=now)
+    assert result is not None
+    _response, decision, proposal = result
+    assert decision == "proposal"
+    assert proposal.title == title
+    assert proposal.due_at.isoformat() == due
+
+
+def test_system_prompt_never_denies_own_task_system():
+    assert "never" in ASSISTANT_IDENTITY_SYSTEM_INSTRUCTION
+    assert "no access to the user's task manager" in ASSISTANT_IDENTITY_SYSTEM_INSTRUCTION
+    assert "built-in task system" in ASSISTANT_IDENTITY_SYSTEM_INSTRUCTION
 
 
 @pytest.mark.parametrize("message", [

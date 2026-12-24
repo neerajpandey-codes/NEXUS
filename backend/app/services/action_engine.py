@@ -257,7 +257,9 @@ _ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _MONTH_DATE_RE = re.compile(
     r"\b(?:on\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")"
     r"|(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\s+(\d{1,2})(?:st|nd|rd|th)?)\b", re.I)
-_RELATIVE_DAY_RE = re.compile(r"\b(today|tomorrow)\b", re.I)
+_RELATIVE_DAY_RE = re.compile(
+    r"\b(today|aaj|tomorrow|tommarow|tommorow|tomorow|tommorrow|kal)\b", re.I)
+_TOMORROW_WORDS = {"tomorrow", "tommarow", "tommorow", "tomorow", "tommorrow", "kal"}
 
 
 def _parse_plan_item(item: str, *, today: date, now: datetime):
@@ -300,7 +302,8 @@ def _parse_plan_item(item: str, *, today: date, now: datetime):
     if local_date is None:
         match = _RELATIVE_DAY_RE.search(text)
         if match:
-            local_date = today + timedelta(days=1 if match.group(1).lower() == "tomorrow" else 0)
+            local_date = today + timedelta(
+                days=1 if match.group(1).lower() in _TOMORROW_WORDS else 0)
             text = text[:match.start()] + " " + text[match.end():]
     if local_date is None:
         match = _WEEKDAY_RE.search(text)
@@ -316,6 +319,11 @@ def _parse_plan_item(item: str, *, today: date, now: datetime):
     title = " ".join(text.split()).strip(" -–—:;.")
     title = re.sub(r"^(?:on|at)\s+", "", title, flags=re.I)
     title = re.sub(r"\s+(?:on|at)$", "", title, flags=re.I).strip()
+    # Scheduling filler left behind once date/time tokens are removed,
+    # e.g. "time should be 7 pm" -> "time should be".
+    title = re.sub(
+        r"\b(?:the\s+)?time\s+(?:should\s+be|is|at)\b.*$", "", title, flags=re.I).strip(" -–—:;,.")
+    title = re.sub(r"\s+for\s+me$", "", title, flags=re.I).strip()
     if not title or len(title) > 160:
         return None
     defaulted = local_date is not None and local_time is None
@@ -490,10 +498,41 @@ def parse_task_plan_output(
 
 
 _TASK_CREATE_PATTERNS = (
-    re.compile(r"^\s*(?:please\s+)?(?:add|create|make)\s+(?:a\s+)?task\s+(?:to\s+|for\s+|:)?\s*(?P<title>.+)$", re.I | re.S),
+    re.compile(
+        r"^\s*(?:please\s+)?(?:could\s+you|can\s+you|would\s+you)?\s*(?:please\s+)?"
+        r"(?:add|create|make|set)\s+(?:a\s+|an\s+|the\s+)?task\s+(?:to\s+|for\s+|:)?\s*(?P<title>.+)$",
+        re.I | re.S),
     re.compile(r"^\s*(?:please\s+)?remind\s+me\s+to\s+(?P<title>.+)$", re.I | re.S),
     re.compile(r"^\s*(?:please\s+)?schedule\s+(?P<title>.+)$", re.I | re.S),
 )
+
+# "give it a name as X", "name it X", "named X", "called X", "title is X" —
+# the title runs until a scheduling clause ("time should be ...", "at 7 pm",
+# a weekday / relative day) or the end of the message.
+_NAMED_TITLE_RE = re.compile(
+    r"\b(?:give\s+it\s+(?:a\s+|the\s+)?name\s+(?:as\s+)?"
+    r"|name\s+(?:it|the\s+task|this\s+task)?\s*(?:as\s+|:)?\s*"
+    r"|named\s+|called\s+"
+    r"|title\s+(?:is\s+|as\s+|:)?\s*)"
+    r"(?P<title>.+?)"
+    r"(?=\s+(?:the\s+)?time\s+(?:should\s+be|is)\b"
+    r"|\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
+    r"|\s+(?:for\s+|on\s+)?(?:today|aaj|tomorrow|tommarow|tommorow|tomorow|tommorrow|kal)\b"
+    r"|\s+(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
+    r"|\s+for\s+me\s*[.!]?\s*$"
+    r"|[.!]?\s*$)",
+    re.I | re.S,
+)
+
+
+def _extract_named_title(text: str) -> str | None:
+    match = _NAMED_TITLE_RE.search(text)
+    if not match:
+        return None
+    title = " ".join(match.group("title").split()).strip(" -–—:;,.'\"")
+    if not title or len(title) > 160 or title.casefold() in {"task", "a task"}:
+        return None
+    return title[:1].upper() + title[1:]
 
 
 def parse_explicit_task_create(
@@ -515,6 +554,11 @@ def parse_explicit_task_create(
     if parsed is None:
         return None
     title, local_date, local_time, _defaulted = parsed
+    # "make a task for tommarow give it a name as X time should be 7 pm":
+    # date/time come from the whole request, the title from the name clause.
+    named_title = _extract_named_title(match.group("title"))
+    if named_title:
+        title = named_title
     if len(title.split()) < 1 or title.casefold() in {"task", "a task"}:
         return None
     due_at = None
