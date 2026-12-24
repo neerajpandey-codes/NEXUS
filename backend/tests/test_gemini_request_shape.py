@@ -1,6 +1,7 @@
 """Gemini request-shape and error-reason regression tests.
 
-Live 2026-12-24: gemini-3.8-flash selected, simple hello -> invalid request.
+Live 2026-12-24: gemini-3.6-flash failed (invalid/overloaded/timeout) on the
+owner's key; gemini-3.6-flash answered directly (21.3s) and is now the default.
 Payload audit: contents + system_instruction only, no sampling/thinking
 fields. Gemini reports an invalid API key as 400 INVALID_ARGUMENT with
 ErrorInfo reason API_KEY_INVALID, which must surface as an auth error.
@@ -40,12 +41,12 @@ def test_hello_request_shape_is_minimal_and_spec_clean(monkeypatch):
     reply = gemini_provider.generate_gemini_reply(
         "Say hello in one line",
         api_key='  "test-key"  ',
-        model="gemini-3.8-flash",
+        model="gemini-3.6-flash",
         timeout_seconds=10,
     )
     assert reply == "Hello!"
     assert captured["client_kwargs"]["api_key"] == "test-key"
-    assert captured["model"] == "gemini-3.8-flash"
+    assert captured["model"] == "gemini-3.6-flash"
     contents = captured["contents"]
     assert [(c.role, c.parts[0].text) for c in contents] == [
         ("user", "Say hello in one line")
@@ -83,7 +84,7 @@ def test_api_key_invalid_reason_maps_to_auth_error(caplog):
             }],
         },
     })
-    mapped = _safe_provider_error(sdk_error, "secret-marker", model="gemini-3.8-flash")
+    mapped = _safe_provider_error(sdk_error, "secret-marker", model="gemini-3.6-flash")
     assert mapped.category == "authentication_or_permission"
     assert mapped.diagnostic_reason_code == "api_key_invalid"
     assert "GEMINI_API_KEY" in mapped.safe_message
@@ -95,6 +96,6 @@ def test_plain_invalid_argument_stays_invalid_request():
     sdk_error = genai_errors.ClientError(400, {
         "error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "bad field"},
     })
-    mapped = _safe_provider_error(sdk_error, "k", model="gemini-3.8-flash")
+    mapped = _safe_provider_error(sdk_error, "k", model="gemini-3.6-flash")
     assert mapped.category == "invalid_request"
     assert mapped.diagnostic_reason_code == "invalid_argument"

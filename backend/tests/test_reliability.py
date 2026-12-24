@@ -123,7 +123,7 @@ def test_invalid_argument_falls_back_and_health_surfaces(monkeypatch):
     )
     assert info.last_status == "error" and info.last_checked_at
     status = ProviderConfiguration(
-        provider_id="google_gemini", model_id="gemini-3.8-flash",
+        provider_id="google_gemini", model_id="gemini-3.6-flash",
         configuration_status="configured",
         last_status=snap["google_gemini"]["last_status"],
         last_category=snap["google_gemini"]["last_category"],
