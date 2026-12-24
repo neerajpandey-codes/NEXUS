@@ -2135,3 +2135,32 @@ def test_no_provider_id_chain_reaches_pollinations(monkeypatch, temporary_image_
     assert record.provider_id == "pollinations"
     assert record.model_id == "sana"
     assert record.fallback_from_provider_id == "ovhcloud"
+
+
+def test_pollinations_transient_last_says_busy_not_daily(monkeypatch, temporary_image_history_store):
+    monkeypatch.setattr(
+        images_route,
+        "configured_image_provider_ids",
+        lambda: ["ovhcloud", "google_gemini", "pollinations"],
+    )
+    monkeypatch.setattr(
+        images_route,
+        "get_image_provider_identity",
+        lambda provider_id=None: (provider_id or "ovhcloud", "m"),
+    )
+    provider_call = Mock(side_effect=[
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        image_generation.ImageGenerationRateLimitError(86396, fallback_eligible=True, provider_status=429),
+        image_generation.ImageGenerationRateLimitError(
+            10, fallback_eligible=True, provider_status=503, transient_busy=True
+        ),
+    ])
+    monkeypatch.setattr(images_route, "generate_image", provider_call)
+    response = _post_image({"prompt": "Pikachu meadow", "provider_id": "ovhcloud"})
+    assert response.status_code == 429
+    detail = response.json()["detail"]
+    assert "busy right now" in detail
+    assert "about 10 seconds" in detail
+    assert "daily" not in detail and "tomorrow" not in detail
+    assert response.headers.get("retry-after") == "10"
+    assert provider_call.call_count == 3

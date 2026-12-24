@@ -371,6 +371,8 @@ _FALLBACK_ORDER = {
 def _human_wait(seconds: int | None) -> str:
     if not seconds or seconds <= 0:
         return "tomorrow"
+    if seconds < 90:
+        return f"in about {max(1, round(seconds))} seconds"
     if seconds < 3600:
         mins = max(1, round(seconds / 60))
         return f"about {mins} minute" + ("s" if mins != 1 else "")
@@ -403,7 +405,7 @@ def _generate_with_fallback(prompt, *, selected_provider_id, negative_prompt, ex
                 selected_provider_id, pid,
                 options_by_id.get(pid, {}).get("configuration_message", "not configured"),
             )
-    errors: list[ImageGenerationError] = []
+    errors: list[tuple[str, ImageGenerationError]] = []
     for index, provider_id in enumerate(chain):
         options = {"timeout_seconds": settings.image_generation_timeout_seconds}
         if index or explicit_provider:
@@ -419,7 +421,7 @@ def _generate_with_fallback(prompt, *, selected_provider_id, negative_prompt, ex
         try:
             image = generate_image(prompt, **options)
         except ImageGenerationError as error:
-            errors.append(error)
+            errors.append((provider_id, error))
             eligible = bool(getattr(error, "fallback_eligible", False)) or isinstance(
                 error, ImageGenerationDailyQuotaExhaustedError)
             # A fallback provider failing (quota, auth, invalid image, generic
@@ -454,11 +456,27 @@ def _generate_with_fallback(prompt, *, selected_provider_id, negative_prompt, ex
                 selected_provider_id, provider_id,
             )
         return image, provider_id
-    rate_limits = [e for e in errors if isinstance(e, ImageGenerationRateLimitError)]
+    rate_limits = [e for _, e in errors if isinstance(e, ImageGenerationRateLimitError)]
     if rate_limits and len(chain) > 1:
+        last_provider, last_error = errors[-1]
+        # Pollinations has no daily quota, only momentary pacing/busy limits.
+        # When it was the last provider tried and is only transiently busy,
+        # say "retry soon" instead of the daily-limit "tomorrow" message that
+        # the earlier providers' exhausted quotas would otherwise produce.
+        if (
+            last_provider == "pollinations"
+            and isinstance(last_error, ImageGenerationRateLimitError)
+            and getattr(last_error, "transient_busy", False)
+        ):
+            raise ImageGenerationRateLimitError(
+                last_error.retry_after_seconds or 30,
+                fallback_eligible=True,
+                provider_status=last_error.provider_status or 429,
+                transient_busy=True,
+            )
         retry = max((e.retry_after_seconds or 0) for e in rate_limits) or None
         raise ImageGenerationRateLimitError(retry, fallback_eligible=True, provider_status=429)
-    raise errors[-1]
+    raise errors[-1][1]
 
 
 
@@ -611,8 +629,13 @@ def _generate_and_persist(
         )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="All configured image providers have hit their free limit. "
-            f"Try again {_human_wait(error.retry_after_seconds)} — your prompt is kept.",
+            detail=(
+                "The free image providers are busy right now. "
+                f"Try again {_human_wait(error.retry_after_seconds)} — your prompt is kept."
+                if getattr(error, "transient_busy", False)
+                else "All configured image providers have hit their free limit. "
+                f"Try again {_human_wait(error.retry_after_seconds)} — your prompt is kept."
+            ),
             headers={"Retry-After": str(error.retry_after_seconds)}
             if error.retry_after_seconds is not None
             else None,

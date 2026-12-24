@@ -74,6 +74,7 @@ class ImageGenerationRateLimitError(ImageGenerationError):
         provider_status: int | None = None,
         provider_error_codes: tuple[int, ...] = (),
         outcome_uncertain: bool = False,
+        transient_busy: bool = False,
     ) -> None:
         super().__init__()
         self.retry_after_seconds = retry_after_seconds
@@ -81,6 +82,9 @@ class ImageGenerationRateLimitError(ImageGenerationError):
         self.provider_status = provider_status
         self.provider_error_codes = provider_error_codes
         self.outcome_uncertain = outcome_uncertain
+        # True when the provider is only momentarily busy (seconds/minutes),
+        # not a daily quota: the user can retry soon instead of tomorrow.
+        self.transient_busy = transient_busy
 
 
 class ImageGenerationDailyQuotaExhaustedError(ImageGenerationRateLimitError):
