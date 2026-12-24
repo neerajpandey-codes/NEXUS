@@ -111,13 +111,21 @@ def _build_gemini_contents(
     personal_memory: list[str] | None = None,
 ) -> tuple[list[types.Content], types.GenerateContentConfig]:
     """Convert history and attach bounded PDF context to the current question."""
-    contents = [
-        types.Content(
-            role="user" if turn.role == "user" else "model",
-            parts=[types.Part(text=turn.content)],
-        )
-        for turn in history
-    ]
+    # Gemini 3.x rejects a leading model turn and consecutive same-role turns
+    # can fail validation; normalize history to alternating user/model turns
+    # starting with user. Empty turns are dropped.
+    contents: list[types.Content] = []
+    for turn in history:
+        text = (turn.content or "").strip()
+        if not text:
+            continue
+        role = "user" if turn.role == "user" else "model"
+        if not contents and role == "model":
+            continue
+        if contents and contents[-1].role == role:
+            contents[-1].parts[0].text = f"{contents[-1].parts[0].text}\n\n{text}"
+            continue
+        contents.append(types.Content(role=role, parts=[types.Part(text=text)]))
     config = None
     context_sections = []
     if document_context:
@@ -217,6 +225,36 @@ def _safe_invalid_request_fields(error: Exception) -> tuple[str, ...]:
     return tuple(fields)
 
 
+# Allowlisted google.rpc.ErrorInfo reasons. Gemini reports an invalid API key
+# as HTTP 400 INVALID_ARGUMENT with reason API_KEY_INVALID (not 401), so the
+# reason is the only way to tell a dead key from a malformed request.
+_SAFE_GEMINI_ERROR_REASONS = {
+    "API_KEY_INVALID": "api_key_invalid",
+    "API_KEY_EXPIRED": "api_key_expired",
+    "CREDENTIALS_INVALID": "credentials_invalid",
+    "ACCESS_TOKEN_EXPIRED": "access_token_expired",
+    "ACCESS_DENIED": "access_denied",
+    "FREE_TIER_VERIFICATION_REQUIRED": "free_tier_verification_required",
+    "BILLING_DISABLED": "billing_disabled",
+}
+
+
+def _safe_error_reason(error: Exception) -> str | None:
+    details = getattr(error, "details", None)
+    if not isinstance(details, dict):
+        return None
+    error_details = details.get("error", details)
+    if not isinstance(error_details, dict):
+        return None
+    for item in error_details.get("details", ()):
+        if not isinstance(item, dict):
+            continue
+        reason = item.get("reason")
+        if isinstance(reason, str) and reason in _SAFE_GEMINI_ERROR_REASONS:
+            return _SAFE_GEMINI_ERROR_REASONS[reason]
+    return None
+
+
 def _safe_provider_error(error: Exception, api_key: str, *, model: str | None = None) -> GeminiProviderError:
     """Map SDK errors to safe messages and allowlisted structured reason codes.
 
@@ -235,6 +273,9 @@ def _safe_provider_error(error: Exception, api_key: str, *, model: str | None = 
     raw_status_name = getattr(error, "status", None)
     status_name = raw_status_name.strip().upper() if isinstance(raw_status_name, str) else ""
     reason_code = _SAFE_GEMINI_STATUS_CODES.get(status_name, "provider_error")
+    error_reason = _safe_error_reason(error)
+    if error_reason:
+        reason_code = error_reason
 
     if provider_status == 503:
         category = "provider_overloaded"
@@ -246,6 +287,8 @@ def _safe_provider_error(error: Exception, api_key: str, *, model: str | None = 
         category = "authentication_or_permission"
     elif provider_status == 404:
         category = "model_not_found"
+    elif error_reason in ("api_key_invalid", "api_key_expired", "credentials_invalid", "access_token_expired"):
+        category = "authentication_or_permission"
     elif provider_status == 400:
         category = "invalid_request"
     else:
@@ -260,6 +303,13 @@ def _safe_provider_error(error: Exception, api_key: str, *, model: str | None = 
         "unavailable": "Gemini is temporarily unavailable. Please try again shortly.",
         "deadline_exceeded": "Gemini did not complete the request within its time budget.",
         "provider_error": "Gemini rejected or could not complete the request. Check the configured model and request compatibility.",
+        "api_key_invalid": "Gemini rejected the server API key as invalid. Create a new key in Google AI Studio (or restrict the existing key to the Gemini API) and update GEMINI_API_KEY on the server.",
+        "api_key_expired": "The server Gemini API key has expired. Create a new key in Google AI Studio and update GEMINI_API_KEY on the server.",
+        "credentials_invalid": "Gemini rejected the server credentials. Check GEMINI_API_KEY on the server.",
+        "access_token_expired": "Gemini credentials have expired. Refresh the server-side Gemini credentials.",
+        "access_denied": "Gemini denied access for this project or key. Check the key restrictions and project access in Google AI Studio.",
+        "free_tier_verification_required": "Gemini requires free-tier verification for this project before it will answer.",
+        "billing_disabled": "Gemini billing is disabled for this project, so the request was rejected.",
     }
     diagnostic = safe_messages[reason_code]
     mapped = GeminiProviderError(
@@ -291,6 +341,9 @@ def generate_gemini_reply(
     personal_memory: list[str] | None = None,
 ) -> str:
     """Retry transient gateway failures within one overall time budget."""
+    # Env values pasted into hosting dashboards sometimes keep surrounding
+    # quotes; Google then rejects the key as invalid.
+    api_key = (api_key or "").strip().strip("\"'").strip()
     contents, generation_config = _build_gemini_contents(
         history or [], message, document_context, web_context,
         additional_system_instruction, personal_memory,
