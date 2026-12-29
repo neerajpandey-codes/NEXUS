@@ -17,8 +17,8 @@ Unified assistant: tasks, schedules, personal memory, documents, chat, and event
 
 ## Navigation (preserve)
 Primary: Dashboard, AI Assistant, My Tasks, Personal Memory, PDF Tools, Settings.
-More tools: Coding Assistant, Presentations, Models, Analytics.
-Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provider reliability).
+More tools: Coding Assistant, Presentations, Analytics.
+Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provider reliability), Image Studio or the sidebar Models page (removed by owner decision 2026-12-29; model selection lives in the AI Assistant chat side rail).
 
 ## Completed
 - Phase 1: Task foundation — authenticated CRUD, due dates/timezone, user-scoped SQLite (additive migrations), Dashboard agenda (overdue/today/upcoming/unscheduled/completed). Ownership from verified auth only.
@@ -41,7 +41,7 @@ Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provid
 
 ## Mandatory rules
 1. Never rebuild from scratch or replace architecture unnecessarily.
-2. Preserve all working features (chat, history, PDF, auth, guest, memory, tasks, coding, presentations, models, settings). Image Studio was removed from the UI by owner decision 2026-12-29; do not re-add it without owner approval.
+2. Preserve all working features (chat, history, PDF, auth, guest, memory, tasks, coding, presentations, in-chat model selection, settings). Image Studio and the sidebar Models page were removed from the UI by owner decision 2026-12-29; do not re-add either without owner approval. Backend model registry/status endpoints remain and power the in-chat selector.
 3. Preserve data: never delete/reset SQLite DB, uploads, image history, user records. Additive migrations only.
 4. Never weaken security: auth, ownership, UUID isolation, backend authorization, version checks, idempotency, explicit confirmation, validation. Never trust client-supplied user IDs.
 5. Protect uncommitted work: no `git reset --hard`, `git clean`, `git stash`, discard, stage, commit, push, or deploy without explicit owner permission. Inspect git status/diff before editing.

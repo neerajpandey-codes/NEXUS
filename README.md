@@ -26,8 +26,8 @@ You can try it as a guest, or sign in with Google / email.
   in the side rail
 - **Two AI providers with automatic fallback** — Google Gemini
   (`gemini-3.6-flash`) and OpenRouter free models; if one fails, the other
-  answers, and the Models page shows each provider's last-known status from
-  real requests
+  answers, and the chat side rail shows each provider's last-known status
+  from real requests
 - Web search (Tavily) when a question needs current information
 - Personalization: response style (concise / balanced / detailed), chat
   language (English / Hinglish), and preferred focus hours
@@ -62,7 +62,7 @@ You can try it as a guest, or sign in with Google / email.
 ### More tools
 - **PDF Tools** — upload a PDF and chat with its contents (with OCR fallback)
 - **Coding Assistant** and **Presentations** generators
-- **Analytics** and a **Models** page with provider status
+- **Analytics** for usage and activity
 
 ---
 

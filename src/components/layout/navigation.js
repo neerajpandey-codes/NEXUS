@@ -1,4 +1,4 @@
-import { BarChart3, Blocks, BrainCircuit, Code2, FileText, LayoutDashboard, ListTodo, MessageSquareText, Presentation, Settings2, UserRound } from 'lucide-react'
+import { BarChart3, BrainCircuit, Code2, FileText, LayoutDashboard, ListTodo, MessageSquareText, Presentation, Settings2, UserRound } from 'lucide-react'
 
 export const primaryNavigationItems = [
   { label: 'Dashboard', icon: LayoutDashboard },
@@ -14,7 +14,6 @@ export const primaryNavigationItems = [
 export const secondaryNavigationItems = [
   { label: 'Coding Assistant', icon: Code2 },
   { label: 'Presentations', icon: Presentation },
-  { label: 'Models', icon: Blocks },
   { label: 'Analytics', icon: BarChart3 },
 ]
 

@@ -3,7 +3,6 @@ import AppLayout from './components/layout/AppLayout.jsx'
 import WorkspacePlaceholder from './components/layout/WorkspacePlaceholder.jsx'
 import DashboardHero from './components/dashboard/DashboardHero.jsx'
 import ChatPage from './components/chat/ChatPage.jsx'
-import ModelsPage from './pages/ModelsPage.jsx'
 import AnalyticsPage from './pages/AnalyticsPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
 import AuthPage from './pages/AuthPage.jsx'
@@ -112,7 +111,6 @@ export default function App() {
                 : activePage === 'PDF Tools' ? <PdfToolsPage onNavigate={setActivePage} />
             : activePage === 'Coding Assistant' ? <CodingAssistantPage key={auth.userId} onNavigate={setActivePage} />
               : activePage === 'Presentations' ? <PresentationGeneratorPage key={auth.userId} onNavigate={setActivePage} />
-                : activePage === 'Models' ? <ModelsPage />
               : activePage === 'Analytics' ? <AnalyticsPage />
                 : activePage === 'Settings' ? <SettingsPage onNavigate={setActivePage} />
                   : activePage === 'Account' ? <AuthPage onNavigate={setActivePage} />

@@ -92,7 +92,7 @@ export default function PresentationGeneratorPage({ onNavigate }) {
   const modelResolution = resolveSelectedChatModel(modelRegistry, preferences.general.chatModelId)
   const activeModel = modelResolution.model
   const modelProblem = modelState.error || (modelResolution.unavailable
-    ? 'Your saved model is not configured. Select an available model on the Models page.'
+    ? 'Your saved model is not configured. Select an available model in the AI Assistant.'
     : modelState.loading ? '' : !activeModel ? 'No configured chat model is available.' : '')
   const validation = validatePresentationInput({ topic: inputMode === 'topic' ? topic : '', sourceText: inputMode === 'pdf' && file ? 'pending-pdf-text' : '', slideCount })
 
@@ -118,7 +118,7 @@ export default function PresentationGeneratorPage({ onNavigate }) {
       return
     }
     if (modelState.loading || !activeModel) {
-      setError(modelState.error || (modelResolution.unavailable ? 'Your saved chat model is unavailable. Choose a configured model on the Models page.' : 'No configured chat model is available.'))
+      setError(modelState.error || (modelResolution.unavailable ? 'Your saved chat model is unavailable. Choose a configured model in the AI Assistant.' : 'No configured chat model is available.'))
       return
     }
     const controller = new AbortController()
@@ -175,7 +175,7 @@ export default function PresentationGeneratorPage({ onNavigate }) {
       <div className="rounded-xl border border-nexus-subtle bg-white/[0.025] px-3 py-2 text-xs text-slate-400"><span className="text-slate-500">Active model: </span>{modelState.loading ? 'Loading…' : activeModel?.displayName ?? 'Unavailable'}</div>
     </header>
 
-    {modelProblem && <div role="alert" className="flex flex-col gap-3 rounded-xl border border-amber-300/15 bg-amber-400/[0.04] px-4 py-3 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between"><span>{modelProblem}</span>{onNavigate && <button type="button" className={`${buttonClass} min-h-9 px-3 text-xs`} onClick={() => onNavigate('Models')}>View Models</button>}</div>}
+    {modelProblem && <div role="alert" className="flex flex-col gap-3 rounded-xl border border-amber-300/15 bg-amber-400/[0.04] px-4 py-3 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between"><span>{modelProblem}</span>{onNavigate && <button type="button" className={`${buttonClass} min-h-9 px-3 text-xs`} onClick={() => onNavigate('AI Assistant')}>Open AI Assistant</button>}</div>}
 
     {auth.isAnonymous && <div role="status" className="rounded-xl border border-nexus-cyan/15 bg-nexus-cyan/[0.04] px-4 py-3 text-xs text-cyan-100">Guest AI responses remaining: {remaining === null ? quotaLoadError ? 'unavailable' : 'loading' : remaining}</div>}
     <form onSubmit={submit} className="rounded-2xl border border-nexus-subtle bg-nexus-panel/80 p-4 shadow-glass backdrop-blur-xl sm:p-6">

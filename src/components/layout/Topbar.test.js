@@ -49,9 +49,10 @@ test('primary navigation reflects the personal assistant structure while seconda
   const labels = navigationItems.map(({ label }) => label)
   assert.equal(labels.includes('Research Assistant'), false)
   assert.equal(labels.includes('Multi-Agent Workspace'), false)
-  for (const retained of ['Dashboard', 'AI Assistant', 'My Tasks', 'Personal Memory', 'PDF Tools', 'Settings', 'Coding Assistant', 'Presentations', 'Models', 'Analytics', 'Account']) {
+  for (const retained of ['Dashboard', 'AI Assistant', 'My Tasks', 'Personal Memory', 'PDF Tools', 'Settings', 'Coding Assistant', 'Presentations', 'Analytics', 'Account']) {
     assert.equal(labels.includes(retained), true)
   }
   assert.equal(labels.includes('AI Chat'), false)
   assert.equal(labels.includes('Image Studio'), false)
+  assert.equal(labels.includes('Models'), false)
 })

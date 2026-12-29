@@ -366,7 +366,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
     if (modelsLoading || !activeModelId) {
       setLaunchNotice(modelSnapshot?.error || (preferredModelId && !preferredModelAvailable
         ? 'Your selected chat model is no longer configured. Choose an available model before sending.'
-        : 'No configured chat model is available. Check the Models page or server configuration.'))
+        : 'No configured chat model is available. Check the model selector or server configuration.'))
       return
     }
     const conversationId = activeId

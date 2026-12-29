@@ -86,7 +86,7 @@ export default function CodingAssistantPage({ onNavigate }) {
     if (processing) return
     const check = validateCodingAssistantInput({ mode, language, code, instruction })
     if (!check.valid) { setError(check.error); return }
-    if (modelState.loading || !activeModel) { setError(modelState.error || 'No configured chat model is available. Check Models or server configuration.'); return }
+    if (modelState.loading || !activeModel) { setError(modelState.error || 'No configured chat model is available. Check the model selector in AI Assistant or server configuration.'); return }
     setProcessing(true); setError(''); setResponse('')
     const controller = new AbortController()
     requestController.current = controller

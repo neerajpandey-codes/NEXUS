@@ -23,7 +23,9 @@ test('primary sidebar navigation has the approved assistant destinations and act
   assert.match(markup, /aria-label="Main navigation"/)
   assert.match(markup, /aria-current="page"[^>]*class="group relative flex h-11/)
   assert.match(markup, /More tools/)
-  for (const label of ['Coding Assistant', 'Presentations', 'Models', 'Analytics']) assert.match(markup, new RegExp(label))
+  for (const label of ['Coding Assistant', 'Presentations', 'Analytics']) assert.match(markup, new RegExp(label))
+  assert.doesNotMatch(markup, />Models</)
+  assert.equal(secondaryNavigationItems.some(({ label }) => label === 'Models'), false)
 })
 
 test('mobile quick navigation stays within five controls and exposes the full menu trigger', () => {

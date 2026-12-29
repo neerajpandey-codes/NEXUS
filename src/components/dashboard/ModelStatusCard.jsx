@@ -48,7 +48,7 @@ export default function ModelStatusCard({ onNavigate, authenticated = false, aut
                   <span className="min-w-0 flex-1"><span className="block text-[11px] font-medium text-slate-300">{provider.title}: {provider.provider_id || 'Unavailable'}</span><span className="mt-1 block break-all text-[9px] text-slate-500">{provider.model_id || statusLabel(provider)}</span><span className="mt-1 block text-[9px] text-slate-600">{statusLabel(provider)}</span></span>
                 </div>
               ))}</div>}
-      <button type="button" onClick={() => onNavigate('Models')} className="mt-4 flex min-h-11 w-full items-center justify-center gap-1 rounded-lg border border-nexus-subtle bg-white/[0.02] py-2 text-[10px] text-slate-500 transition hover:border-nexus-cyan/20 hover:text-nexus-cyan">View configured chat model<ArrowUpRight size={12} /></button>
+      <button type="button" onClick={() => onNavigate('AI Assistant')} className="mt-4 flex min-h-11 w-full items-center justify-center gap-1 rounded-lg border border-nexus-subtle bg-white/[0.02] py-2 text-[10px] text-slate-500 transition hover:border-nexus-cyan/20 hover:text-nexus-cyan">Choose model in AI Assistant<ArrowUpRight size={12} /></button>
     </GlassCard>
   )
 }
