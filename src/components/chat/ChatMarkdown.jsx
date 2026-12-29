@@ -6,7 +6,7 @@ function renderInline(nodes, keyPrefix) {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}-${index}`
     if (node.type === 'text') return <Fragment key={key}>{node.value}</Fragment>
-    if (node.type === 'code') return <code key={key} className="rounded bg-black/25 px-1 py-0.5 font-mono text-[0.92em] text-slate-200">{node.value}</code>
+    if (node.type === 'code') return <code key={key} className="rounded border border-nexus-subtle bg-nexus-input px-1 py-0.5 font-mono text-[0.92em] text-nexus-cyan">{node.value}</code>
     if (node.type === 'link') return <a key={key} href={node.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="text-nexus-cyan underline decoration-nexus-cyan/30 underline-offset-2 hover:decoration-nexus-cyan">{renderInline(node.children, key)}</a>
     return createElement(node.type === 'strong' ? 'strong' : 'em', { key, className: node.type === 'strong' ? 'font-semibold text-slate-100' : 'italic' }, renderInline(node.children, key))
   })
@@ -24,7 +24,7 @@ function CodeBlock({ block, codeActions, blockKey }) {
     }
   }
   const tokenClasses = { keyword: 'text-slate-300', string: 'text-emerald-200', number: 'text-amber-200', comment: 'text-slate-500 italic', identifier: 'text-slate-200', plain: '' }
-  return <div className="overflow-hidden rounded-lg border border-nexus-subtle bg-black/25">
+  return <div className="overflow-hidden rounded-lg border border-nexus-border bg-nexus-input shadow-[inset_0_1px_0_rgb(255_255_255/0.04)]">
     {codeActions && <div className="flex items-center justify-between border-b border-nexus-subtle px-3 py-2 text-[10px] text-slate-500"><span>{block.language || 'code'}</span><button type="button" aria-label="Copy code" className="rounded px-2 py-1 text-cyan-200 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nexus-cyan/60" onClick={copy}>{copyState}</button></div>}
     <pre className="overflow-x-auto p-3 font-mono text-[0.9em] leading-5 text-slate-200"><code>{codeActions ? tokenizeCode(block.value, block.language).map((token, tokenIndex) => <span key={`${blockKey}-token-${tokenIndex}`} className={tokenClasses[token.type]}>{token.value}</span>) : block.value}</code></pre>
   </div>
@@ -37,7 +37,7 @@ export default function ChatMarkdown({ content, codeActions = false }) {
       const key = `block-${index}`
       if (block.type === 'pre') return codeActions
         ? <CodeBlock key={key} block={block} blockKey={key} codeActions />
-        : <pre key={key} className="overflow-x-auto rounded-lg bg-black/25 p-3 font-mono text-[0.9em] leading-5 text-slate-200"><code>{block.value}</code></pre>
+        : <pre key={key} className="overflow-x-auto rounded-lg border border-nexus-border bg-nexus-input p-3 font-mono text-[0.9em] leading-5 text-slate-100"><code>{block.value}</code></pre>
       if (block.type === 'table') return (
         <div key={key} className="overflow-x-auto rounded-lg border border-nexus-subtle">
           <table className="w-full border-collapse text-left text-[0.95em]">

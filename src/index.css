@@ -12,21 +12,21 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  --nexus-background: 12 13 15;
-  --nexus-sidebar: 15 16 19;
-  --nexus-topbar: 12 13 15;
-  --nexus-panel: 20 21 25;
-  --nexus-elevated: 26 28 33;
-  --nexus-hover: 33 35 41;
-  --nexus-border: 44 47 54;
-  --nexus-border-subtle: 35 37 43;
-  --nexus-input: 24 25 30;
-  --nexus-purple: 158 163 174;
-  --nexus-cyan: 138 172 152;
-  --nexus-glow: 120 128 138;
-  --nexus-text: 236 237 240;
-  --nexus-secondary-text: 161 165 175;
-  --nexus-muted: 125 130 140;
+  --nexus-background: 9 11 15;
+  --nexus-sidebar: 14 17 23;
+  --nexus-topbar: 11 14 19;
+  --nexus-panel: 25 29 38;
+  --nexus-elevated: 34 40 52;
+  --nexus-hover: 43 50 64;
+  --nexus-border: 66 75 92;
+  --nexus-border-subtle: 48 56 71;
+  --nexus-input: 15 18 25;
+  --nexus-purple: 167 150 250;
+  --nexus-cyan: 94 222 178;
+  --nexus-glow: 94 222 178;
+  --nexus-text: 243 246 250;
+  --nexus-secondary-text: 192 200 213;
+  --nexus-muted: 156 166 182;
 }
 
 * { box-sizing: border-box; }
@@ -38,39 +38,39 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 ::selection { color: rgb(var(--nexus-text)); background: rgb(var(--nexus-purple) / 0.34); }
 
 .nexus-app {
-  --nexus-background: 12 13 15;
-  --nexus-sidebar: 15 16 19;
-  --nexus-topbar: 12 13 15;
-  --nexus-panel: 20 21 25;
-  --nexus-elevated: 26 28 33;
-  --nexus-hover: 33 35 41;
-  --nexus-border: 44 47 54;
-  --nexus-border-subtle: 35 37 43;
-  --nexus-input: 24 25 30;
-  --nexus-purple: 158 163 174;
-  --nexus-cyan: 138 172 152;
-  --nexus-glow: 120 128 138;
-  --nexus-text: 236 237 240;
-  --nexus-secondary-text: 161 165 175;
-  --nexus-muted: 125 130 140;
+  --nexus-background: 9 11 15;
+  --nexus-sidebar: 14 17 23;
+  --nexus-topbar: 11 14 19;
+  --nexus-panel: 25 29 38;
+  --nexus-elevated: 34 40 52;
+  --nexus-hover: 43 50 64;
+  --nexus-border: 66 75 92;
+  --nexus-border-subtle: 48 56 71;
+  --nexus-input: 15 18 25;
+  --nexus-purple: 167 150 250;
+  --nexus-cyan: 94 222 178;
+  --nexus-glow: 94 222 178;
+  --nexus-text: 243 246 250;
+  --nexus-secondary-text: 192 200 213;
+  --nexus-muted: 156 166 182;
 }
 
 .nexus-app[data-appearance='aurora'] {
-  --nexus-background: 7 12 15;
-  --nexus-sidebar: 9 14 18;
-  --nexus-topbar: 10 15 19;
-  --nexus-panel: 16 22 28;
-  --nexus-elevated: 21 29 36;
-  --nexus-hover: 26 36 43;
+  --nexus-background: 6 11 14;
+  --nexus-sidebar: 10 17 22;
+  --nexus-topbar: 9 15 20;
+  --nexus-panel: 20 29 37;
+  --nexus-elevated: 28 39 49;
+  --nexus-hover: 36 49 60;
 }
 
 .nexus-app[data-appearance='dusk'] {
-  --nexus-background: 12 9 15;
-  --nexus-sidebar: 14 10 18;
-  --nexus-topbar: 16 12 20;
-  --nexus-panel: 22 17 29;
-  --nexus-elevated: 28 22 37;
-  --nexus-hover: 36 28 46;
+  --nexus-background: 10 8 15;
+  --nexus-sidebar: 17 13 24;
+  --nexus-topbar: 15 12 22;
+  --nexus-panel: 29 23 40;
+  --nexus-elevated: 38 31 52;
+  --nexus-hover: 48 39 65;
 }
 
 .nexus-app .text-slate-400 { color: rgb(var(--nexus-secondary-text)); }
@@ -159,8 +159,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .nexus-panel {
     border: 1px solid rgb(var(--nexus-border-subtle));
     border-radius: 0.875rem;
-    background: rgb(var(--nexus-panel));
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
+    background: linear-gradient(180deg, rgb(var(--nexus-panel) / 0.98), rgb(var(--nexus-panel) / 0.88));
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.05);
   }
 
   .nexus-control {
@@ -176,34 +176,38 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .nexus-control:focus-visible { border-color: rgb(var(--nexus-cyan) / 0.58); }
 
   .nexus-primary-button {
-    border: 1px solid rgb(255 255 255 / 0.14);
+    border: 1px solid rgb(var(--nexus-cyan) / 0.55);
     border-radius: 0.75rem;
-    background: rgb(236 237 240);
-    color: #17181c;
-    font-weight: 600;
-    box-shadow: none;
+    background: rgb(var(--nexus-cyan));
+    color: #06231a;
+    font-weight: 700;
+    box-shadow: 0 6px 20px rgb(var(--nexus-cyan) / 0.22);
     transition: background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
   }
 
   .nexus-primary-button:hover:not(:disabled) {
-    background: rgb(255 255 255);
-    box-shadow: none;
+    background: rgb(140 240 200);
+    box-shadow: 0 8px 24px rgb(var(--nexus-cyan) / 0.30);
   }
   .nexus-primary-button:disabled { cursor: not-allowed; opacity: 0.48; }
 }
 
 .nexus-app .glass-card {
   border-color: rgb(var(--nexus-border-subtle));
-  background-color: rgb(var(--nexus-panel) / 0.92);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
+  background: linear-gradient(180deg, rgb(var(--nexus-panel) / 0.98), rgb(var(--nexus-panel) / 0.86));
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.34), inset 0 1px 0 rgb(255 255 255 / 0.05);
 }
 
 .nexus-app .nexus-primary-button {
   background-image: none;
-  background-color: rgb(236 237 240);
-  color: #17181c;
-  box-shadow: none;
+  background-color: rgb(var(--nexus-cyan));
+  color: #06231a;
+  box-shadow: 0 6px 20px rgb(var(--nexus-cyan) / 0.22);
 }
+.nexus-app .nexus-primary-button:hover:not(:disabled) { background-color: rgb(140 240 200); }
+.nexus-app a { color: rgb(var(--nexus-cyan)); }
+.nexus-app .text-slate-600 { color: rgb(var(--nexus-muted)); }
+.nexus-app .text-slate-700 { color: rgb(var(--nexus-muted) / 0.85); }
 .nexus-app .nexus-primary-button svg { color: inherit; }
 
 

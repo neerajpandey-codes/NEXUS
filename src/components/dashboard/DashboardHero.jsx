@@ -107,11 +107,12 @@ export default function DashboardHero({ onNavigate, onPromptLaunch }) {
 
         <div className="mt-5 flex flex-wrap gap-2">
           {quickActions.map(({ label, icon: Icon }) => (
+            // Study Session is the main feature: accent it above the rest
             <button
               key={label}
               type="button"
               onClick={() => onNavigate(label)}
-              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-nexus-subtle bg-nexus-panel px-4 text-[13px] font-medium text-slate-300 transition hover:border-nexus-border hover:bg-nexus-hover hover:text-white"
+              className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition ${label === 'Study Session' ? 'border-nexus-cyan/45 bg-nexus-cyan/[0.14] text-white shadow-[0_6px_20px_rgb(var(--nexus-cyan)/0.14)] hover:bg-nexus-cyan/[0.2]' : 'border-nexus-subtle bg-nexus-panel text-slate-200 hover:border-nexus-border hover:bg-nexus-hover hover:text-white'}`}
             >
               <Icon size={15} aria-hidden="true" className="text-nexus-cyan" />
               {label}

@@ -2,10 +2,10 @@ import { motion } from 'framer-motion'
 import GlassCard from '../ui/GlassCard.jsx'
 
 const tones = {
-  cyan: 'bg-nexus-cyan/10 text-nexus-cyan ',
-  purple: 'bg-nexus-purple/10 text-nexus-purple ',
-  blue: 'bg-white/[0.06] text-slate-300 ',
-  green: 'bg-emerald-400/10 text-emerald-300 shadow-[0_0_24px_rgba(52,211,153,.08)]',
+  cyan: 'bg-nexus-cyan/15 text-nexus-cyan ring-1 ring-nexus-cyan/30',
+  purple: 'bg-nexus-purple/15 text-nexus-purple ring-1 ring-nexus-purple/30',
+  blue: 'bg-sky-400/15 text-sky-300 ring-1 ring-sky-400/30',
+  green: 'bg-emerald-400/15 text-emerald-300 ring-1 ring-emerald-400/30',
 }
 
 export default function StatCard({ stat, index }) {
@@ -23,7 +23,7 @@ export default function StatCard({ stat, index }) {
           <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${tones[stat.tone]}`}><Icon size={17} strokeWidth={1.8} /></span>
         </div>
         <div className="relative mt-4 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px]">
-          <span className="text-slate-600">{stat.detail}</span>
+          <span className="text-nexus-muted">{stat.detail}</span>
         </div>
       </GlassCard>
     </motion.div>

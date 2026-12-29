@@ -6,10 +6,10 @@ const styles = readFileSync(new URL('../../index.css', import.meta.url), 'utf8')
 
 test('app text fields are scoped to the NEXUS theme with dark surfaces and visible caret/text', () => {
   assert.match(styles, /\.nexus-app :is\([\s\S]*?textarea,[\s\S]*?select,[\s\S]*?\[contenteditable='true'\][\s\S]*?\)\s*\{[\s\S]*?color:\s*rgb\(var\(--nexus-text\)\)[\s\S]*?background-color:\s*rgb\(var\(--nexus-input\)\)[\s\S]*?caret-color:\s*rgb\(var\(--nexus-cyan\)\)[\s\S]*?color-scheme:\s*dark/)
-  assert.match(styles, /--nexus-background:\s*12 13 15/)
-  assert.match(styles, /--nexus-panel:\s*20 21 25/)
-  assert.match(styles, /--nexus-border:\s*44 47 54/)
-  assert.match(styles, /--nexus-cyan:\s*138 172 152/)
+  assert.match(styles, /--nexus-background:\s*9 11 15/)
+  assert.match(styles, /--nexus-panel:\s*25 29 38/)
+  assert.match(styles, /--nexus-border:\s*66 75 92/)
+  assert.match(styles, /--nexus-cyan:\s*94 222 178/)
 })
 
 test('native option lists and WebKit autofill keep readable dark colors', () => {

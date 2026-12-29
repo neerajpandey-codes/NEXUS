@@ -25,14 +25,14 @@ import {
   validateStudyTopic,
 } from '../lib/studySession.js'
 
-const panelClass = 'rounded-2xl border border-nexus-border bg-nexus-panel/75 p-4 shadow-glass backdrop-blur-xl sm:p-5'
+const panelClass = 'rounded-2xl border border-nexus-border bg-nexus-panel p-4 shadow-[0_14px_36px_rgb(0_0_0/0.36),inset_0_1px_0_rgb(255_255_255/0.05)] sm:p-5'
 const inputClass = 'mt-1 w-full rounded-lg border border-nexus-subtle bg-nexus-input px-3 text-sm text-white outline-none focus:border-nexus-cyan/40'
-const secondaryButton = 'inline-flex min-h-10 items-center gap-2 rounded-lg border border-nexus-subtle px-3 text-xs font-medium text-slate-300 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-50'
+const secondaryButton = 'inline-flex min-h-10 items-center gap-2 rounded-lg border border-nexus-border bg-nexus-elevated px-3 text-xs font-medium text-slate-100 transition hover:border-nexus-cyan/40 hover:bg-nexus-hover hover:text-white disabled:opacity-50'
 
 function Notes({ notes }) {
   return <div className="space-y-4">
     {notes.map((section) => <section key={section.heading}>
-      <h4 className="text-sm font-semibold text-white">{section.heading}</h4>
+      <h4 className="flex items-center gap-2 text-sm font-semibold text-white"><span aria-hidden="true" className="h-4 w-1 rounded bg-nexus-cyan" />{section.heading}</h4>
       <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-300">
         {section.points.map((point) => <li key={point}>{point}</li>)}
       </ul>
@@ -238,7 +238,7 @@ export default function StudySessionPage({ initialTask = null, initialSession = 
                 {STUDY_DURATIONS.map((minutes) => <button
                   key={minutes} type="button" onClick={() => setDuration(minutes)}
                   aria-pressed={duration === minutes}
-                  className={`min-h-10 rounded-lg border px-3 text-xs font-medium transition ${duration === minutes ? 'border-nexus-cyan/40 bg-nexus-cyan/10 text-nexus-cyan' : 'border-nexus-subtle text-slate-400 hover:text-white'}`}
+                  className={`min-h-10 rounded-lg border px-3 text-xs font-medium transition ${duration === minutes ? 'border-nexus-cyan bg-nexus-cyan font-semibold text-[#06231a] shadow-[0_6px_18px_rgb(var(--nexus-cyan)/0.25)]' : 'border-nexus-border bg-nexus-elevated text-slate-200 hover:border-nexus-cyan/40 hover:text-white'}`}
                 >{minutes} min</button>)}
               </div>
             </fieldset>
@@ -259,7 +259,7 @@ export default function StudySessionPage({ initialTask = null, initialSession = 
             <p className="mt-1 text-xs text-slate-500">{active.durationMinutes} minute session</p>
           </div>
           {(active.status === 'ready' || active.status === 'studying' || active.status === 'paused') && <div className="text-right">
-            <p className="text-3xl font-semibold tabular-nums text-white" aria-label="Time remaining">{formatCountdown(remaining)}</p>
+            <p className="text-3xl font-semibold tabular-nums text-nexus-cyan" aria-label="Time remaining">{formatCountdown(remaining)}</p>
             <p className="text-[11px] text-slate-500">{active.status === 'paused' ? 'Paused' : active.status === 'ready' ? 'Ready when you are' : 'Studying…'}</p>
           </div>}
         </div>
@@ -321,25 +321,27 @@ export default function StudySessionPage({ initialTask = null, initialSession = 
       {active?.status === 'completed' && active.report && <section className={`${panelClass} mt-4`}>
         <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-nexus-cyan/75">Session report</p>
         <div className="mt-2 flex flex-wrap items-end gap-x-4 gap-y-1">
-          <h3 className="text-3xl font-semibold text-white">{active.report.score}/{active.report.totalQuestions}</h3>
+          <h3 className="rounded-xl border border-nexus-cyan/35 bg-nexus-cyan/[0.12] px-3 py-1 text-3xl font-semibold text-nexus-cyan">{active.report.score}/{active.report.totalQuestions}</h3>
           <p className="pb-1 text-sm text-slate-400">{active.topic} · studied {formatStudiedTime(active.report.studiedSeconds)} of {active.report.plannedMinutes} minutes</p>
         </div>
         <p className="mt-3 text-sm leading-6 text-slate-300">{active.report.summary}</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-nexus-subtle p-3">
-            <h4 className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Weak topics</h4>
-            <p className="mt-1.5 text-sm text-slate-200">{active.report.weakTopics.length ? active.report.weakTopics.join(', ') : 'None — clean session.'}</p>
+          <div className="rounded-xl border border-rose-300/25 bg-rose-400/[0.06] p-3">
+            <h4 className="text-xs font-semibold uppercase tracking-[0.14em] text-rose-200">Weak topics</h4>
+            {active.report.weakTopics.length
+              ? <p className="mt-2 flex flex-wrap gap-1.5">{active.report.weakTopics.map((topic) => <span key={topic} className="rounded-full border border-rose-300/30 bg-rose-400/10 px-2.5 py-1 text-xs font-medium text-rose-100">{topic}</span>)}</p>
+              : <p className="mt-1.5 text-sm text-emerald-200">None — clean session.</p>}
           </div>
-          <div className="rounded-xl border border-nexus-subtle p-3">
-            <h4 className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Next step</h4>
+          <div className="rounded-xl border border-nexus-cyan/30 bg-nexus-cyan/[0.07] p-3">
+            <h4 className="text-xs font-semibold uppercase tracking-[0.14em] text-nexus-cyan">Next step</h4>
             <p className="mt-1.5 text-sm text-slate-200">{active.report.nextStep}</p>
           </div>
         </div>
 
         <div className="mt-5 space-y-3 border-t border-nexus-subtle pt-4">
-          {active.results.map((result, index) => <article key={result.question} className="rounded-xl border border-nexus-subtle p-3">
+          {active.results.map((result, index) => <article key={result.question} className={`rounded-xl border p-3 ${result.correct ? 'border-emerald-300/25 bg-emerald-400/[0.05]' : 'border-rose-300/25 bg-rose-400/[0.05]'}`}>
             <p className="text-sm font-medium text-white">
-              <span className={result.correct ? 'text-emerald-300' : 'text-rose-300'}>{result.correct ? '✓' : '✗'}</span>
+              <span className={result.correct ? 'text-emerald-300' : 'text-rose-300'} aria-label={result.correct ? 'Correct' : 'Incorrect'}>{result.correct ? '✓' : '✗'}</span>
               {' '}{index + 1}. {result.question}
             </p>
             <p className="mt-1.5 text-xs text-slate-500">Your answer: {result.yourAnswer || '(blank)'}</p>

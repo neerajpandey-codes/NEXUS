@@ -26,14 +26,14 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
 
   return (
     <motion.article initial={{ opacity: 0, y: 10, scale: 0.99 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.24 }} className={`flex gap-3 ${isAssistant ? 'items-start' : 'flex-row-reverse items-start'}`}>
-      <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl border ${isAssistant ? 'border-nexus-subtle bg-nexus-elevated text-slate-300' : 'border-nexus-subtle bg-nexus-elevated text-slate-300'}`}>
+      <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl border ${isAssistant ? 'border-nexus-cyan/35 bg-nexus-cyan/15 text-nexus-cyan' : 'border-nexus-cyan/50 bg-nexus-cyan text-[#06231a]'}`}>
         {isAssistant ? <Command size={15} /> : <span className="text-[10px] font-semibold">AM</span>}
       </span>
       <div className={`group min-w-0 ${isAssistant ? 'flex-1' : 'max-w-[85%] text-right sm:max-w-[72%]'}`}>
-        <div className={`mb-1.5 flex items-center gap-2 text-[11px] font-medium ${isAssistant ? 'text-slate-300' : 'justify-end text-slate-500'}`}>
-          <span>{isAssistant ? 'NEXUS' : 'You'}</span><span className="text-slate-700">{message.time ?? 'Now'}</span>
+        <div className={`mb-1.5 flex items-center gap-2 text-[11px] font-medium ${isAssistant ? 'text-nexus-cyan' : 'justify-end text-slate-300'}`}>
+          <span>{isAssistant ? 'NEXUS' : 'You'}</span><span className="text-nexus-muted">{message.time ?? 'Now'}</span>
         </div>
-        <div className={`text-left text-base leading-[1.7] ${isAssistant ? message.isError ? 'rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-rose-200' : 'text-slate-200' : 'inline-block whitespace-pre-wrap rounded-[22px] bg-nexus-elevated px-4 py-3 text-slate-100'}`}>
+        <div className={`text-left text-base leading-[1.7] ${isAssistant ? message.isError ? 'rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-rose-200' : 'rounded-2xl border border-nexus-subtle bg-nexus-panel/80 px-4 py-3 text-slate-100 shadow-[0_8px_24px_rgb(0_0_0/0.25)]' : 'inline-block whitespace-pre-wrap rounded-[22px] border border-nexus-cyan/30 bg-nexus-cyan/[0.16] px-4 py-3 text-white shadow-[0_8px_24px_rgb(var(--nexus-cyan)/0.10)]'}`}>
           {isAssistant && message.isError && <AlertCircle aria-hidden="true" size={14} className="mb-2 text-rose-300" />}
           {isAssistant ? <ChatMarkdown content={message.content} /> : message.content}
           {isAssistant && message.isError && message.retryContent && onRetry && (
@@ -78,7 +78,7 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
           onCancel={() => onCancelStudy?.(message.id)}
           onOpenStudy={onOpenStudy}
         />}
-        {sources.length > 0 && <section aria-label="Sources" className="mt-3 rounded-xl border border-nexus-subtle bg-black/10 p-3">
+        {sources.length > 0 && <section aria-label="Sources" className="mt-3 rounded-xl border border-nexus-subtle bg-nexus-input/70 p-3">
           <h3 className="mb-2 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-500">Sources</h3>
           <ul className="space-y-1.5">{sources.map((source) => <li key={source.url}>
             <a href={source.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="block truncate text-[10px] text-nexus-cyan/80 underline decoration-nexus-cyan/20 underline-offset-2 hover:text-nexus-cyan" title={source.url}>{source.title}</a>
