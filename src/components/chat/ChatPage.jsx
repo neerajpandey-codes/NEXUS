@@ -96,7 +96,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
   const [typingId, setTypingId] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyRailOpen, setHistoryRailOpen] = useState(true)
-  const [modelRailOpen, setModelRailOpen] = useState(true)
+  const [modelRailOpen, setModelRailOpen] = useState(false)
   const [modelDrawerOpen, setModelDrawerOpen] = useState(false)
   const historyDialogRef = useModalFocus({ active: historyOpen, onEscape: () => setHistoryOpen(false) })
   const [uploadProgress, setUploadProgress] = useState(null)
@@ -653,17 +653,17 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
     : 'Last known: not used yet since server start'
   const personalization = preferences.personalization ?? {}
   const renderModelPanel = (suffix) => (
-    <div className="nexus-rail flex h-full min-h-0 flex-col overflow-y-auto px-4 py-4">
+    <div className="nexus-rail flex h-full min-h-0 flex-col overflow-y-auto px-3 py-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100"><Cpu size={15} className="text-nexus-cyan" />Model</h2>
+        <h2 className="flex items-center gap-1.5 text-xs font-semibold text-slate-300"><Cpu size={13} className="text-nexus-cyan" />Model</h2>
         {suffix === 'drawer' && <button type="button" onClick={() => setModelDrawerOpen(false)} aria-label="Close model panel" className="grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white"><X size={16} /></button>}
       </div>
-      <label htmlFor={`chat-model-${suffix}`} className="mt-4 block text-xs font-medium text-slate-400">Chat model</label>
+      <label htmlFor={`chat-model-${suffix}`} className="mt-3 block text-[11px] font-medium text-slate-500">Chat model</label>
       <select id={`chat-model-${suffix}`} aria-label="Chat model" value={activeModelId ?? ''} disabled={modelsLoading || !configuredModels.length} onChange={(event) => {
         const value = event.target.value
         setPreferences((current) => ({ ...current, general: { ...current.general, chatModelId: value || null } }))
         setLaunchNotice('')
-      }} className="mt-1.5 min-h-11 w-full rounded-xl border border-nexus-subtle bg-nexus-input px-3 text-sm text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:text-slate-600">
+      }} className="mt-1 min-h-9 w-full rounded-lg border border-nexus-subtle bg-nexus-input px-2 text-xs text-slate-200 outline-none focus:border-nexus-cyan/30 disabled:text-slate-600">
         {!activeModelId && <option value="">{modelsLoading ? 'Loading model registry…' : configuredModels.length ? 'Select a configured model' : 'No configured model available'}</option>}
         {configuredModels.map((model) => <option key={model.selectionId} value={model.selectionId}>{model.displayName} · {model.providerName}</option>)}
       </select>
@@ -754,7 +754,7 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
         </div>
       </div>
 
-      {modelRailOpen && <aside aria-label="Model and personalization" className="nexus-rail-desktop hidden w-[272px] shrink-0 border-l border-nexus-subtle bg-nexus-sidebar xl:block">
+      {modelRailOpen && <aside aria-label="Model and personalization" className="nexus-rail-desktop hidden w-[232px] shrink-0 border-l border-nexus-subtle bg-nexus-sidebar xl:block">
         {renderModelPanel('rail')}
       </aside>}
 

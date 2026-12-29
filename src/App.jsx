@@ -6,7 +6,6 @@ import ChatPage from './components/chat/ChatPage.jsx'
 import ModelsPage from './pages/ModelsPage.jsx'
 import AnalyticsPage from './pages/AnalyticsPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
-import ImageStudioPage from './pages/ImageStudioPage.jsx'
 import AuthPage from './pages/AuthPage.jsx'
 import CodingAssistantPage from './pages/CodingAssistantPage.jsx'
 import PresentationGeneratorPage from './pages/PresentationGeneratorPage.jsx'
@@ -32,7 +31,6 @@ function initialPageFromUrl() {
 export default function App() {
   const auth = useAuth()
   const [activePage, setActivePage] = useState(initialPageFromUrl)
-  const [imageStudioState, setImageStudioState] = useState({ ownerUserId: null, status: 'idle', result: null, error: '' })
   const [chatLaunchRequest, setChatLaunchRequest] = useState(null)
   const [dismissedLinkMessage, setDismissedLinkMessage] = useState('')
   const [dismissedEmailLinkMessage, setDismissedEmailLinkMessage] = useState('')
@@ -65,7 +63,6 @@ export default function App() {
     if (previousUserId.current === auth.userId) return
     previousUserId.current = auth.userId
     setChatLaunchRequest(null)
-    setImageStudioState({ ownerUserId: auth.userId, status: 'idle', result: null, error: '' })
   }, [auth.userId])
 
   const launchDashboardChat = (prompt, conversationId = null) => {
@@ -88,10 +85,6 @@ export default function App() {
   const consumeChatLaunch = (requestId) => {
     setChatLaunchRequest((current) => current?.id === requestId ? null : current)
   }
-
-  const visibleImageStudioState = imageStudioState.ownerUserId === auth.userId
-    ? imageStudioState
-    : { ownerUserId: auth.userId, status: 'idle', result: null, error: '' }
 
   return (
     <SettingsPreferencesProvider>
@@ -117,14 +110,6 @@ export default function App() {
             : activePage === 'My Tasks' ? <TasksPage onNavigate={setActivePage} />
               : activePage === 'Personal Memory' ? <PersonalMemoryPage />
                 : activePage === 'PDF Tools' ? <PdfToolsPage onNavigate={setActivePage} />
-            : activePage === 'Image Studio' ? <ImageStudioPage
-              studioState={visibleImageStudioState}
-              onStudioStateChange={(updates) => setImageStudioState((current) => ({
-                ...(current.ownerUserId === auth.userId ? current : { status: 'idle', result: null, error: '' }),
-                ...updates,
-                ownerUserId: auth.userId,
-              }))}
-            />
             : activePage === 'Coding Assistant' ? <CodingAssistantPage key={auth.userId} onNavigate={setActivePage} />
               : activePage === 'Presentations' ? <PresentationGeneratorPage key={auth.userId} onNavigate={setActivePage} />
                 : activePage === 'Models' ? <ModelsPage />

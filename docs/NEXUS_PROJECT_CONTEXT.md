@@ -9,14 +9,14 @@ Unified assistant: tasks, schedules, personal memory, documents, chat, and event
 - Backend: Python, FastAPI, Uvicorn, SQLite + local file storage
 - Auth: Supabase Auth, Google OAuth, guest sessions; verified backend identity; user-scoped data isolation
 - AI: Gemini + OpenAI-compatible adapters (OpenRouter), model registry/selection, Tavily web search
-- Also: PDF extraction + contextual chat, Image Studio + history, Coding Assistant, Presentations, chat history, Personal Memory, task management
+- Also: PDF extraction + contextual chat, Coding Assistant, Presentations, chat history, Personal Memory, task management. (Image Studio UI removed 2026-12-29, Phase A cleanup; backend image endpoints/history remain but are no longer surfaced in the UI.)
 
 ## Key files
 - Backend: `backend/app/main.py`, `backend/app/api/routes/chat.py`, `backend/app/api/routes/tasks.py`, `backend/app/services/task_store.py`, `backend/app/services/task_assistant.py`, `backend/app/services/chat_completion.py`, `backend/app/services/chat_model_registry.py`, `backend/app/core/dependencies.py`, `backend/app/schemas/chat.py`
 - Frontend: `src/App.jsx`, `src/components/chat/ChatPage.jsx`, `src/components/dashboard/TaskAgenda.jsx`, `src/lib/api.js`, `src/lib/chatStorage.js`, `src/lib/taskProposalFlow.js`, `src/data/chatData.js`, `src/context/AuthContext.js`
 
 ## Navigation (preserve)
-Primary: Dashboard, AI Assistant, My Tasks, Personal Memory, PDF Tools, Image Studio, Settings.
+Primary: Dashboard, AI Assistant, My Tasks, Personal Memory, PDF Tools, Settings.
 More tools: Coding Assistant, Presentations, Models, Analytics.
 Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provider reliability).
 
@@ -41,7 +41,7 @@ Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provid
 
 ## Mandatory rules
 1. Never rebuild from scratch or replace architecture unnecessarily.
-2. Preserve all working features (chat, history, PDF, Image Studio, auth, guest, memory, tasks, coding, presentations, models, settings).
+2. Preserve all working features (chat, history, PDF, auth, guest, memory, tasks, coding, presentations, models, settings). Image Studio was removed from the UI by owner decision 2026-12-29; do not re-add it without owner approval.
 3. Preserve data: never delete/reset SQLite DB, uploads, image history, user records. Additive migrations only.
 4. Never weaken security: auth, ownership, UUID isolation, backend authorization, version checks, idempotency, explicit confirmation, validation. Never trust client-supplied user IDs.
 5. Protect uncommitted work: no `git reset --hard`, `git clean`, `git stash`, discard, stage, commit, push, or deploy without explicit owner permission. Inspect git status/diff before editing.

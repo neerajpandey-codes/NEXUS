@@ -25,7 +25,7 @@ test('topbar compacts nonessential chrome at phone widths while keeping status a
     AuthContext.Provider,
     { value: { user: null, isAnonymous: false, isAuthenticated: false, isLoading: false } },
     createElement(Topbar, {
-      activePage: 'Image Studio',
+      activePage: 'PDF Tools',
       onToggleSidebar() {},
       onNavigate() {},
       mobileMenuOpen: false,
@@ -37,7 +37,7 @@ test('topbar compacts nonessential chrome at phone widths while keeping status a
   assert.match(markup, /hidden max-w-\[4\.25rem\] truncate sm:inline/)
   assert.match(markup, /aria-label="Backend connected"/)
   assert.match(markup, /aria-label="Notifications"[^>]*h-10 w-10/)
-  assert.match(markup, /Image Studio/)
+  assert.match(markup, /PDF Tools/)
 })
 
 test('global page sizing does not enforce a wider minimum than a narrow viewport', async () => {
@@ -49,8 +49,9 @@ test('primary navigation reflects the personal assistant structure while seconda
   const labels = navigationItems.map(({ label }) => label)
   assert.equal(labels.includes('Research Assistant'), false)
   assert.equal(labels.includes('Multi-Agent Workspace'), false)
-  for (const retained of ['Dashboard', 'AI Assistant', 'My Tasks', 'Personal Memory', 'PDF Tools', 'Image Studio', 'Settings', 'Coding Assistant', 'Presentations', 'Models', 'Analytics', 'Account']) {
+  for (const retained of ['Dashboard', 'AI Assistant', 'My Tasks', 'Personal Memory', 'PDF Tools', 'Settings', 'Coding Assistant', 'Presentations', 'Models', 'Analytics', 'Account']) {
     assert.equal(labels.includes(retained), true)
   }
   assert.equal(labels.includes('AI Chat'), false)
+  assert.equal(labels.includes('Image Studio'), false)
 })

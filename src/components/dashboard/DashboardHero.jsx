@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { BrainCircuit, FileText, ListTodo, WandSparkles } from 'lucide-react'
+import { BrainCircuit, FileText, ListTodo, MessageSquareText } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext.js'
 import PromptInput from './PromptInput.jsx'
 import DashboardOverview from './DashboardOverview.jsx'
@@ -12,7 +12,7 @@ const quickActions = [
   { label: 'My Tasks', icon: ListTodo },
   { label: 'Personal Memory', icon: BrainCircuit },
   { label: 'PDF Tools', icon: FileText },
-  { label: 'Image Studio', icon: WandSparkles },
+  { label: 'AI Assistant', icon: MessageSquareText },
 ]
 
 function greetingFor(date) {

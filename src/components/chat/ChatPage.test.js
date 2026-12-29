@@ -80,10 +80,12 @@ test('switching authenticated UUIDs renders only the selected user chat namespac
   }
 })
 
-test('chat identifies its model selector and never hardcodes Gemini as the active model', () => {
+test('chat keeps the model selector quiet in a closed-by-default side rail and never hardcodes Gemini', () => {
   const markup = renderChat({ isLoading: false, isAuthenticated: true, userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' })
-  assert.match(markup, /aria-label="Chat model"/)
-  assert.match(markup, /Loading model registry/)
+  // Phase A cleanup: model rail is closed by default so chat gets the space;
+  // the header chip toggles it open, where the labelled selector lives.
+  assert.match(markup, /aria-label="Toggle model panel"/)
+  assert.doesNotMatch(markup, /aria-label="Chat model"/)
   assert.doesNotMatch(markup, /NEXUS assistant[^<]*Gemini|Gemini responses may not always be accurate/)
 })
 

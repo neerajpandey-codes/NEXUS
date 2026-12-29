@@ -4,7 +4,7 @@
 
 NEXUS is a personal AI assistant I built as a student project. It chats, manages
 your tasks, remembers what matters to you, reminds you on time, understands
-voice, reads your PDFs, and generates images — and whenever it wants to
+voice, and reads your PDFs — and whenever it wants to
 *change* something (create/edit/delete a task, save a memory), it shows you a
 preview first and waits for your confirmation.
 
@@ -61,7 +61,6 @@ You can try it as a guest, or sign in with Google / email.
 
 ### More tools
 - **PDF Tools** — upload a PDF and chat with its contents (with OCR fallback)
-- **Image Studio** — generate images, keep a history, create variations
 - **Coding Assistant** and **Presentations** generators
 - **Analytics** and a **Models** page with provider status
 

@@ -1,4 +1,4 @@
-import { BarChart3, Blocks, BrainCircuit, Code2, FileText, LayoutDashboard, ListTodo, MessageSquareText, Presentation, Settings2, UserRound, WandSparkles } from 'lucide-react'
+import { BarChart3, Blocks, BrainCircuit, Code2, FileText, LayoutDashboard, ListTodo, MessageSquareText, Presentation, Settings2, UserRound } from 'lucide-react'
 
 export const primaryNavigationItems = [
   { label: 'Dashboard', icon: LayoutDashboard },
@@ -6,7 +6,6 @@ export const primaryNavigationItems = [
   { label: 'My Tasks', icon: ListTodo },
   { label: 'Personal Memory', icon: BrainCircuit },
   { label: 'PDF Tools', icon: FileText },
-  { label: 'Image Studio', icon: WandSparkles },
   { label: 'Settings', icon: Settings2 },
 ]
 
