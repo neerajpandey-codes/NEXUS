@@ -45,14 +45,14 @@ test('Dashboard activity provides loading, unauthenticated and empty states', ()
   assert.match(empty, /Start your first chat/)
 })
 
-test('Dashboard replaces sample activity with real image-generation trends and user-specific metrics', () => {
+test('Dashboard replaces sample activity with user-specific metrics and no image-generation leftovers', () => {
   const markup = renderToStaticMarkup(createElement(DashboardOverview, {
     userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     authLoading: false,
     onNavigate: () => {},
   }))
 
-  assert.match(markup, /Image generations over time/)
+  assert.doesNotMatch(markup, /Image generations/)
   assert.match(markup, /Same user-scoped sources as Analytics/)
   assert.match(markup, /PDF documents stored/)
   assert.match(markup, /Successful chat messages/)

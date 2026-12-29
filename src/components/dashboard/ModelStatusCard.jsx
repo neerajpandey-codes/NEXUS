@@ -4,8 +4,11 @@ import GlassCard from '../ui/GlassCard.jsx'
 import { fetchWorkspaceProviderStatus } from '../../lib/api.js'
 
 function statusLabel(provider) {
-  if (provider.last_status === 'ok') return 'Last known: worked on a real request'
-  if (provider.last_status === 'error') return `Last known: failed (${String(provider.last_category || 'unavailable').replaceAll('_', ' ')})`
+  const when = provider.last_checked_at
+    ? ` at ${new Date(provider.last_checked_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    : ''
+  if (provider.last_status === 'ok') return `Last known: worked on a real request${when}`
+  if (provider.last_status === 'error') return `Last known: failed (${String(provider.last_category || 'unavailable').replaceAll('_', ' ')})${when} — a fallback provider may still be answering`
   if (provider.configuration_status === 'configured') return 'Configured · not used yet since server start'
   if (provider.configuration_status === 'unsupported_configuration') return 'Unsupported server configuration'
   return 'Not configured'
@@ -30,12 +33,11 @@ export default function ModelStatusCard({ onNavigate, authenticated = false, aut
 
   const providers = snapshot?.status ? [
     { title: 'Default chat', ...snapshot.status.chat },
-    { title: 'Image generation', ...snapshot.status.image },
   ] : []
   return (
     <GlassCard className="h-full overflow-hidden p-4 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-xl bg-nexus-cyan/10 text-nexus-cyan"><Cpu size={17} /></span><div><h3 className="text-sm font-medium text-slate-100">Provider configuration</h3><p className="mt-1 text-[11px] text-slate-500">Default chat and image providers · availability is not live-tested</p></div></div>
+        <div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-xl bg-nexus-cyan/10 text-nexus-cyan"><Cpu size={17} /></span><div><h3 className="text-sm font-medium text-slate-100">Provider configuration</h3><p className="mt-1 text-[11px] text-slate-500">Default chat provider · availability is not live-tested</p></div></div>
         <span className="rounded-full border border-slate-400/15 bg-white/[0.03] px-2 py-1 text-[9px] text-slate-400">No live checks</span>
       </div>
       {authLoading ? <p role="status" className="py-4 text-xs text-slate-500">Restoring account…</p>

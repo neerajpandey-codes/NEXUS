@@ -84,6 +84,26 @@ _DURATION_WORDS = (
 # Phrases stripped from the message to leave the topic behind.
 _STRIP_PATTERNS = (
     re.compile(r"^\s*(?:bhai|yaar|yr|arre|sun|dekh|hello|hi|please)[\s,]+", re.I),
+    # Exam-context clauses are not the topic (live test 2026-12-29:
+    # "I have a chemistry exam tomorrow, I want to study organic
+    # chemistry" yielded topic "I have a chemistry exam , organic
+    # chemistry"). Strip the clause, keep what follows the study verb.
+    re.compile(
+        r"\bi\s+have\s+(?:a|an|my)?\s*(?:[a-z][a-z0-9&+\- ]{0,30}?\s+)?exam\b"
+        r"(?:\s+(?:tomorrow|today|tonight))?\s*(?:,|and)?\s*",
+        re.I,
+    ),
+    re.compile(
+        r"\bmy\s+(?:[a-z][a-z0-9&+\- ]{0,30}?\s+)?exam\s+is\s+"
+        r"(?:tomorrow|today|tonight)\s*(?:,|and)?\s*",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:tomorrow|today|tonight)\s+is\s+my\s+"
+        r"(?:[a-z][a-z0-9&+\- ]{0,30}?\s+)?exam\s*(?:,|and)?\s*",
+        re.I,
+    ),
+    re.compile(r"\bexam\s+(?:tomorrow|today|tonight)\b\s*(?:,|and)?\s*", re.I),
     re.compile(r"\b(?:mujhe|muje|muze)\b", re.I),
     re.compile(r"\bpadhna\s+(?:hai|h|chahiye|chahta(?:\s+hu|\s+hoon)?|chahti(?:\s+hu|\s+hoon)?)\b", re.I),
     re.compile(r"\bpadhni\s+(?:hai|h)\b", re.I),

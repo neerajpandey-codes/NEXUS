@@ -229,7 +229,7 @@ class StudySessionStore:
                 "status": "paused",
                 "ends_at": None,
                 "remaining_seconds": remaining,
-                "studied_seconds": current["duration_minutes"] * 60 - remaining,
+                "studied_seconds": max(0, current["duration_minutes"] * 60 - remaining),
             })
         if action == "resume":
             if status != "paused":
@@ -250,12 +250,16 @@ class StudySessionStore:
 
     @staticmethod
     def _remaining(session: dict, now: datetime) -> int:
+        # Never exceed the chosen duration (live test 2026-12-29 showed
+        # 16:48 remaining on a 15-minute session — clock skew between
+        # server ends_at and the viewing client must not inflate it).
+        cap = session["duration_minutes"] * 60
         if session["status"] == "paused" and session["remaining_seconds"] is not None:
-            return max(0, int(session["remaining_seconds"]))
+            return max(0, min(cap, int(session["remaining_seconds"])))
         ends_at = _parse(session["ends_at"])
         if ends_at is None:
-            return session["duration_minutes"] * 60
-        return max(0, int((ends_at - now).total_seconds()))
+            return cap
+        return max(0, min(cap, int((ends_at - now).total_seconds())))
 
     def save_answers(self, user_id, session_id: str, answers: list[str]) -> dict | None:
         owner = self._owner(user_id)
@@ -344,6 +348,8 @@ class StudySessionStore:
     def _session(self, row: sqlite3.Row) -> dict:
         questions_full = json.loads(row["questions_json"] or "[]")
         remaining = row["remaining_seconds"]
+        if remaining is not None:
+            remaining = max(0, min(row["duration_minutes"] * 60, int(remaining)))
         if row["status"] == "studying":
             remaining = self._remaining(
                 {"status": "studying", "ends_at": row["ends_at"],

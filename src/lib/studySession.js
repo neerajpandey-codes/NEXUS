@@ -42,15 +42,19 @@ export function formatStudiedTime(totalSeconds) {
 }
 
 // Remaining time is derived from the server-stored endsAt so a refresh or
-// accidental navigation does not lose the session.
+// accidental navigation does not lose the session. It is clamped to the
+// chosen duration: clock skew between server and client must never show
+// more than the session length (live test showed 16:48 on a 15:00 timer).
 export function remainingSeconds(session, nowMs = Date.now()) {
   if (!session) return 0
-  if (session.status === 'paused') return Math.max(0, session.remainingSeconds ?? 0)
+  const cap = Math.max(0, (session.durationMinutes ?? 0) * 60)
+  const clamp = (value) => Math.max(0, Math.min(cap, value))
+  if (session.status === 'paused') return clamp(session.remainingSeconds ?? 0)
   if (session.status === 'studying' && session.endsAt) {
-    return Math.max(0, Math.round((Date.parse(session.endsAt) - nowMs) / 1000))
+    return clamp(Math.round((Date.parse(session.endsAt) - nowMs) / 1000))
   }
-  if (session.status === 'ready') return session.durationMinutes * 60
-  return Math.max(0, session.remainingSeconds ?? 0)
+  if (session.status === 'ready') return cap
+  return clamp(session.remainingSeconds ?? 0)
 }
 
 export function revisionTaskPreview(session) {

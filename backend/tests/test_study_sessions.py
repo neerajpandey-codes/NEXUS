@@ -364,3 +364,46 @@ def test_study_migration_is_additive_and_repeatable(tmp_path):
             "SELECT name FROM sqlite_master WHERE type='table'",
         )}
         assert {"image_history", "nexus_study_sessions"} <= tables
+
+
+def test_verbose_pack_is_truncated_not_rejected():
+    """Live fix 2026-12-29: an oversize-but-usable pack must not burn
+    the budget on a fallback provider; caps trim it instead."""
+    from app.services.study_assistant import PACK_INSTRUCTION, validate_study_pack
+
+    assert "max 25 words" in PACK_INSTRUCTION
+    verbose = {
+        "notes": [
+            {"heading": f"Section {index} " + "x" * 200,
+             "points": [f"Point {p} " + "y" * 350 for p in range(6)]}
+            for index in range(7)
+        ],
+        "questions": [
+            {"question": f"Question {index}? " + "z" * 450,
+             "subtopic": "Sub " + "s" * 200,
+             "expected_points": [f"Key {k} " + "w" * 250 for k in range(5)]}
+            for index in range(6)
+        ],
+    }
+    pack = validate_study_pack(json.dumps(verbose))
+    assert len(pack["notes"]) == 5
+    assert all(len(section["points"]) == 4 for section in pack["notes"])
+    assert all(len(point) <= 300 for section in pack["notes"] for point in section["points"])
+    assert len(pack["questions"]) == 5
+    assert all(len(item["expected_points"]) == 3 for item in pack["questions"])
+
+
+def test_timer_remaining_never_exceeds_duration():
+    """Live test showed 16:48 on a 15-minute session (clock skew)."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 12, 29, 16, 0, tzinfo=timezone.utc)
+    skewed = {
+        "status": "studying",
+        "ends_at": (now + timedelta(seconds=1008)).isoformat(),
+        "remaining_seconds": None,
+        "duration_minutes": 15,
+    }
+    assert StudySessionStore._remaining(skewed, now) == 900
+    paused = {**skewed, "status": "paused", "remaining_seconds": 1008}
+    assert StudySessionStore._remaining(paused, now) == 900

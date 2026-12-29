@@ -38,6 +38,20 @@ test('remaining time survives refresh via server endsAt', () => {
   assert.equal(remainingSeconds({ status: 'ready', durationMinutes: 45 }, now), 2700)
 })
 
+test('remaining time never exceeds the chosen duration (clock skew clamp)', () => {
+  const now = Date.parse('2026-12-29T10:00:00Z')
+  // Live test showed 16:48 on a 15-minute session: endsAt 1008s ahead.
+  assert.equal(remainingSeconds({
+    status: 'studying', endsAt: '2026-12-29T10:16:48Z', durationMinutes: 15,
+  }, now), 900)
+  assert.equal(remainingSeconds({
+    status: 'paused', remainingSeconds: 1008, durationMinutes: 15,
+  }, now), 900)
+  assert.equal(formatCountdown(remainingSeconds({
+    status: 'studying', endsAt: '2026-12-29T10:16:48Z', durationMinutes: 15,
+  }, now)), '15:00')
+})
+
 test('confirmation previews say exactly what will be created or saved', () => {
   const session = {
     topic: 'Physics chapter 5',

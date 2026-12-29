@@ -140,6 +140,31 @@ def test_parse_study_intent_messy_hinglish_and_english():
     assert intent.decision == "proposal" and intent.topic == "physics"
 
 
+def test_parse_study_intent_exam_clause_is_not_the_topic():
+    # Live complete test 2026-12-29: this yielded the garbled topic
+    # "I have a chemistry exam , organic chemistry".
+    intent = parse_study_intent(
+        "I have a chemistry exam tomorrow, I want to study organic chemistry for 25 minutes"
+    )
+    assert intent.decision == "proposal"
+    assert intent.topic == "organic chemistry"
+    assert intent.duration_minutes == 25
+
+    intent = parse_study_intent("My exam is tomorrow, I need to study calculus")
+    assert intent.topic == "calculus"
+
+    intent = parse_study_intent(
+        "I have an exam tomorrow and want to study biology chapter 3 for 1 hour"
+    )
+    assert intent.topic == "biology chapter 3"
+    assert intent.duration_minutes == 60
+
+    intent = parse_study_intent(
+        "tomorrow is my physics exam, help me study laws of motion"
+    )
+    assert intent.topic == "laws of motion"
+
+
 def test_parse_study_intent_vague_questions_and_negations():
     assert parse_study_intent("padhai karni hai").decision == "clarification"
     assert parse_study_intent("mujhe padhna hai").decision == "clarification"
