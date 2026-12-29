@@ -40,7 +40,7 @@ function Notes({ notes }) {
   </div>
 }
 
-export default function StudySessionPage({ initialTask = null, onNavigate }) {
+export default function StudySessionPage({ initialTask = null, initialSession = null, onNavigate }) {
   const auth = useAuth()
   const [sessions, setSessions] = useState([])
   const [tasks, setTasks] = useState([])
@@ -64,6 +64,15 @@ export default function StudySessionPage({ initialTask = null, onNavigate }) {
     }
   }, [initialTask])
 
+  // Phase C1: a session confirmed from chat opens here ready to study.
+  useEffect(() => {
+    if (initialSession) {
+      setActive(initialSession)
+      setSessions((current) => [initialSession, ...current.filter((item) => item.id !== initialSession.id)])
+      if (initialSession.answers?.length === 5) setAnswers(initialSession.answers)
+    }
+  }, [initialSession])
+
   useEffect(() => {
     if (auth.isLoading || !auth.isAuthenticated) return undefined
     const controller = new AbortController()
@@ -75,7 +84,10 @@ export default function StudySessionPage({ initialTask = null, onNavigate }) {
       if (controller.signal.aborted || ownerRef.current !== owner) return
       setSessions(loadedSessions)
       setTasks(loadedTasks.filter((task) => task.status !== 'completed'))
-      const resumable = loadedSessions.find((session) => session.status !== 'completed')
+      const launched = initialSession
+        ? loadedSessions.find((session) => session.id === initialSession.id) ?? initialSession
+        : null
+      const resumable = launched ?? loadedSessions.find((session) => session.status !== 'completed')
       if (resumable) {
         setActive(resumable)
         if (resumable.answers?.length === 5) setAnswers(resumable.answers)

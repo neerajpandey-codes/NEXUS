@@ -475,6 +475,22 @@ function normalizeTask(value, path = 'task') {
   }
 }
 
+function normalizeStudyProposal(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || typeof value.topic !== 'string' || !value.topic.trim() || value.topic.length > 200
+    || !Number.isInteger(value.duration_minutes)
+    || value.duration_minutes < 5 || value.duration_minutes > 180
+    || typeof value.confirmation_key !== 'string'
+    || !resourceIdPattern.test(value.confirmation_key)) {
+    throw new Error('The study assistant returned an invalid study proposal.')
+  }
+  return {
+    topic: value.topic.trim(),
+    durationMinutes: value.duration_minutes,
+    confirmationKey: value.confirmation_key,
+  }
+}
+
 function normalizeTaskProposal(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 160
@@ -1041,6 +1057,7 @@ export async function sendChatMessage(
     const taskEditProposal = result.task_edit_proposal == null ? null : normalizeTaskEditProposal(result.task_edit_proposal)
     const taskDeleteProposal = result.task_delete_proposal == null ? null : normalizeTaskDeleteProposal(result.task_delete_proposal)
     const actionProposal = result.action_proposal == null ? null : normalizeActionProposal(result.action_proposal)
+    const studyProposal = result.study_proposal == null ? null : normalizeStudyProposal(result.study_proposal)
     return {
       response: result.response.trim(),
       sources: normalizeSources(result.sources),
@@ -1051,6 +1068,7 @@ export async function sendChatMessage(
       ...(result.task_delete_pending === true ? { taskDeletePending: true } : {}),
       ...(actionProposal ? { actionProposal } : {}),
       ...(result.action_pending === true ? { actionPending: true } : {}),
+      ...(studyProposal ? { studyProposal } : {}),
       ...(Number.isInteger(result.guest_messages_remaining) && result.guest_messages_remaining >= 0
         ? { guestMessagesRemaining: result.guest_messages_remaining }
         : {}),

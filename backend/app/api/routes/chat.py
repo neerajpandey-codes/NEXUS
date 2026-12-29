@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import time
 from datetime import datetime
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -21,6 +22,7 @@ from app.schemas.chat import (
     ProviderConfiguration,
     WorkspaceProviderStatusResponse,
 )
+from app.schemas.study import StudyProposalResponse
 from app.schemas.tasks import TaskDeleteProposalResponse, TaskEditProposalResponse, TaskProposalResponse
 from app.core.supabase_auth import VerifiedUser
 from app.services.chat_completion import generate_chat_reply
@@ -82,6 +84,14 @@ from app.services.personalization import (
     is_next_task_request,
     preference_instruction,
 )
+from app.services.study_chat import (
+    build_study_context_instruction,
+    build_study_note,
+    parse_study_intent,
+    study_clarification_text,
+    study_proposal_text,
+)
+from app.services.study_store import study_store
 from app.services.tavily_search import (
     TavilyNoResultsError,
     TavilySearchError,
@@ -312,6 +322,38 @@ def post_chat(
                 type(error).__name__,
             )
 
+        # Phase C1: chat knows the signed-in owner's study state.
+        # Guests receive no study context; failures never block chat.
+        study_sessions: list[dict] = []
+        study_instruction = None
+        study_note = None
+        if not current_user.is_anonymous:
+            try:
+                study_sessions = study_store.list_sessions(current_user.user_id, limit=10)
+                if study_sessions:
+                    study_timezone = request.timezone or "UTC"
+                    try:
+                        study_now = datetime.now(resolve_user_timezone(study_timezone))
+                    except TaskAssistantParseError:
+                        study_timezone, study_now = "UTC", datetime.now(resolve_user_timezone("UTC"))
+                    hinglish_reply = (
+                        getattr(request.preferences, "language", "english") == "hinglish"
+                    )
+                    study_note = build_study_note(study_sessions, hinglish=hinglish_reply)
+                    study_instruction = build_study_context_instruction(
+                        study_sessions,
+                        workspace_store.list_tasks(current_user.user_id),
+                        workspace_store.list_memories(current_user.user_id),
+                        timezone_name=study_timezone,
+                        now=study_now,
+                    )
+            except (OSError, sqlite3.Error, RuntimeError, ValueError) as error:
+                logger.warning(
+                    "study_context_unavailable category=storage_unavailable exception_type=%s",
+                    type(error).__name__,
+                )
+                study_sessions, study_instruction, study_note = [], None, None
+
         owner_instruction = None
         configured_owner_id = resolve_owner_user_id(settings.nexus_owner_user_id)
         if current_user.is_anonymous is False and current_user.user_id == configured_owner_id:
@@ -343,13 +385,20 @@ def post_chat(
             task_delete_pending = False
             action_proposal: ActionProposalResponse | None = None
             action_pending = False
+            study_proposal: StudyProposalResponse | None = None
 
             personalization_instruction = preference_instruction(request.preferences)
 
             def call_chat(*, timeout: int, additional_instruction: str | None = None,
-                          response_validator=None) -> str:
+                          response_validator=None, include_study_context: bool = False) -> str:
+                # Study context only joins natural-language replies, never
+                # structured-output parser calls.
                 merged_instruction = "\n\n".join(
-                    part for part in (additional_instruction, personalization_instruction) if part
+                    part for part in (
+                        additional_instruction,
+                        study_instruction if include_study_context else None,
+                        personalization_instruction,
+                    ) if part
                 ) or None
                 return generate_chat_reply(
                     request.message,
@@ -421,7 +470,7 @@ def post_chat(
                     ) from None
                 response_text = build_next_task_response(
                     next_tasks, timezone_name=next_timezone, now=next_now,
-                    preferences=request.preferences,
+                    preferences=request.preferences, study_note=study_note,
                 )
             elif agenda_scope is not None and not is_delete_follow_up and pending_task_edit_request(request.history) is None:
                 agenda_timezone = request.timezone or "UTC"
@@ -443,8 +492,30 @@ def post_chat(
                         detail="Your task list is temporarily unavailable. Please try again.",
                     ) from None
                 response_text = build_task_agenda_response(
-                    agenda_tasks, timezone_name=agenda_timezone, now=agenda_now, scope=agenda_scope
+                    agenda_tasks, timezone_name=agenda_timezone, now=agenda_now,
+                    scope=agenda_scope, study_note=study_note,
                 )
+            elif (
+                parse_study_intent(request.message) is not None
+                and not is_delete_follow_up
+                and pending_task_edit_request(request.history) is None
+                and pending_action_request(request.history) is None
+                and not is_explicit_task_creation_request(request.message)
+                and not is_task_plan_candidate(request.message)
+            ):
+                # Phase C1: chat can start study. Deterministic intent
+                # parse (no AI call); the card is confirm-first and
+                # nothing is created here.
+                intent = parse_study_intent(request.message)
+                if intent.decision == "clarification":
+                    response_text = study_clarification_text(intent)
+                else:
+                    study_proposal = StudyProposalResponse(
+                        topic=intent.topic,
+                        duration_minutes=intent.duration_minutes,
+                        confirmation_key=uuid4(),
+                    )
+                    response_text = study_proposal_text(intent)
             elif (
                 task_status_target(request.message) is not None
                 or pending_action_request(request.history) is not None
@@ -788,11 +859,13 @@ def post_chat(
                         response_text = call_chat(
                             timeout=max(1, int(remaining)),
                             additional_instruction=owner_instruction,
+                            include_study_context=True,
                         )
             else:
                 response_text = call_chat(
                     timeout=completion_timeout,
                     additional_instruction=owner_instruction,
+                    include_study_context=True,
                 )
         except ChatProviderTimeoutError:
             raise HTTPException(
@@ -831,6 +904,7 @@ def post_chat(
             **({"task_delete_pending": True} if task_delete_pending else {}),
             **({"action_proposal": action_proposal} if action_proposal is not None else {}),
             **({"action_pending": True} if action_pending else {}),
+            **({"study_proposal": study_proposal} if study_proposal is not None else {}),
         )
         guest_remaining = None
         if quota_reservation is not None:

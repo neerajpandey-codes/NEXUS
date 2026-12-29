@@ -218,7 +218,7 @@ def _agenda_due(task: dict) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=utc_timezone.utc)
 
 
-def build_task_agenda_response(tasks: list[dict], *, timezone_name: str, now: datetime, scope: str) -> str:
+def build_task_agenda_response(tasks: list[dict], *, timezone_name: str, now: datetime, scope: str, study_note: str | None = None) -> str:
     zone = resolve_user_timezone(timezone_name)
     local_now = now.astimezone(zone)
     open_tasks = []
@@ -238,22 +238,28 @@ def build_task_agenda_response(tasks: list[dict], *, timezone_name: str, now: da
     if scope == "upcoming":
         upcoming = [(due, task) for due, task in open_tasks if due >= local_now][:10]
         if not upcoming and not overdue:
-            return "You have no upcoming scheduled tasks. Add one in My Tasks or ask me to create a task."
+            base = "You have no upcoming scheduled tasks. Add one in My Tasks or ask me to create a task."
+            return f"{base}\n\n{study_note}" if study_note else base
         parts = []
         if overdue:
             parts.append("Overdue:\n" + "\n".join(line(due, task) for due, task in overdue[:5]))
         if upcoming:
             parts.append("Upcoming:\n" + "\n".join(line(due, task) for due, task in upcoming))
+        if study_note:
+            parts.append(study_note)
         return "\n\n".join(parts)
 
     today = [(due, task) for due, task in open_tasks if due.astimezone(zone).date() == local_now.date()]
     if not today and not overdue:
-        return "Nothing is due today. Enjoy the clear schedule — or ask me to add a task."
+        base = "Nothing is due today. Enjoy the clear schedule — or ask me to add a task."
+        return f"{base}\n\n{study_note}" if study_note else base
     parts = []
     if overdue:
         parts.append("Overdue:\n" + "\n".join(line(due, task) for due, task in overdue[:5]))
     if today:
         parts.append("Due today:\n" + "\n".join(line(due, task) for due, task in today))
+    if study_note:
+        parts.append(study_note)
     return "\n\n".join(parts)
 
 

@@ -354,3 +354,22 @@ test('pending task delete proposal and marker persist only in their account name
   assert.equal(restored.taskDeleteProposal.confirmationKey, '11111111-1111-4111-8111-111111111111')
   assert.equal(loadChatState(USER_B, storage), null)
 })
+
+test('a study proposal persists with its confirmation key and saving restores to pending', () => {
+  const storage = new MemoryStorage()
+  const conversation = createConversation()
+  const withProposal = appendConversationMessage([conversation], conversation.id, {
+    id: 'assistant-study', role: 'assistant', content: 'Confirm to start studying.',
+    studyProposal: {
+      topic: 'chemistry organic', durationMinutes: 25,
+      confirmationKey: '22222222-2222-4222-8222-222222222222', status: 'saving',
+    },
+  })
+  saveChatState(USER_A, withProposal, conversation.id, storage)
+  const restored = loadChatState(USER_A, storage).conversations[0].messages[0].studyProposal
+  assert.equal(restored.topic, 'chemistry organic')
+  assert.equal(restored.durationMinutes, 25)
+  assert.equal(restored.confirmationKey, '22222222-2222-4222-8222-222222222222')
+  assert.equal(restored.status, 'pending')
+  assert.equal(loadChatState(USER_B, storage), null)
+})

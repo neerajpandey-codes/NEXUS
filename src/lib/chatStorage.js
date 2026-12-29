@@ -151,6 +151,24 @@ const normalizeMessage = (message) => {
       normalized.actionProposal = { ...base, memoryContent: actionProposal.memoryContent.trim() }
     }
   }
+  const studyProposal = message.studyProposal
+  if (isRecord(studyProposal)
+    && typeof studyProposal.topic === 'string' && studyProposal.topic.trim()
+    && studyProposal.topic.length <= 200
+    && Number.isInteger(studyProposal.durationMinutes)
+    && studyProposal.durationMinutes >= 5 && studyProposal.durationMinutes <= 180
+    && typeof studyProposal.confirmationKey === 'string'
+    && uuidPattern.test(studyProposal.confirmationKey)
+    && ['pending', 'saving', 'saved', 'cancelled'].includes(studyProposal.status)) {
+    normalized.studyProposal = {
+      topic: studyProposal.topic.trim(),
+      durationMinutes: studyProposal.durationMinutes,
+      confirmationKey: studyProposal.confirmationKey,
+      status: studyProposal.status === 'saving' ? 'pending' : studyProposal.status,
+    }
+    if (typeof studyProposal.error === 'string' && studyProposal.error.length <= 300) normalized.studyProposal.error = studyProposal.error
+    if (typeof studyProposal.sessionId === 'string' && USER_ID_PATTERN.test(studyProposal.sessionId)) normalized.studyProposal.sessionId = studyProposal.sessionId
+  }
   return normalized
 }
 

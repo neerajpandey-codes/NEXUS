@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core import config
 from app.schemas.actions import ActionProposalResponse
+from app.schemas.study import StudyProposalResponse
 from app.schemas.tasks import TaskDeleteProposalResponse, TaskEditProposalResponse, TaskProposalResponse
 
 
@@ -164,6 +165,7 @@ class ChatResponse(BaseModel):
     task_delete_pending: bool | None = None
     action_proposal: ActionProposalResponse | None = None
     action_pending: bool | None = None
+    study_proposal: StudyProposalResponse | None = None
 
 
 class ChatQuotaResponse(BaseModel):

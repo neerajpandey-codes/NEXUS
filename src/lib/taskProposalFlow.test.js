@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cancelTaskProposal, confirmActionProposal, confirmTaskDeleteProposal, confirmTaskEditProposal, confirmTaskProposal } from './taskProposalFlow.js'
+import { cancelTaskProposal, confirmActionProposal, confirmStudyProposal, confirmTaskDeleteProposal, confirmTaskEditProposal, confirmTaskProposal } from './taskProposalFlow.js'
 
 const proposal = {
   title: 'Practise DSA', description: '', dueAt: null, timezone: 'UTC',
@@ -220,4 +220,54 @@ test('action confirm executes once, refreshes tasks, and cancel makes zero calls
   assert.equal(cancelTaskProposal(action, (value) => cancelUpdates.push(value)), true)
   assert.equal(cancelUpdates[0].status, 'cancelled')
   assert.equal(calls.length, 1)
+})
+
+const studyProposal = {
+  topic: 'chemistry organic', durationMinutes: 25,
+  confirmationKey: '22222222-2222-4222-8222-222222222222', status: 'pending',
+}
+
+test('study confirm creates one idempotent session and opens it', async () => {
+  const calls = []
+  const updates = []
+  const opened = []
+  const controllers = new Map()
+  const options = {
+    messageId: 'assistant-study', proposal: studyProposal, controllers,
+    updateProposal: (value) => updates.push(value),
+    createStudySession: async (input, opts) => {
+      calls.push({ input, opts })
+      return { id: '33333333-3333-4333-8333-333333333333', topic: input.topic }
+    },
+    onSessionCreated: (session) => opened.push(session.id),
+  }
+  assert.equal(await confirmStudyProposal(options), true)
+  // A second confirm on the saved proposal creates nothing more.
+  assert.equal(await confirmStudyProposal({
+    ...options, proposal: updates.at(-1),
+  }), false)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].input.topic, 'chemistry organic')
+  assert.equal(calls[0].input.durationMinutes, 25)
+  assert.equal(calls[0].opts.idempotencyKey, studyProposal.confirmationKey)
+  assert.equal(updates.at(-1).status, 'saved')
+  assert.equal(updates.at(-1).sessionId, '33333333-3333-4333-8333-333333333333')
+  assert.deepEqual(opened, ['33333333-3333-4333-8333-333333333333'])
+})
+
+test('study cancel creates nothing and failure stays retryable', async () => {
+  const updates = []
+  assert.equal(cancelTaskProposal(studyProposal, (value) => updates.push(value)), true)
+  assert.equal(updates.at(-1).status, 'cancelled')
+
+  const failed = []
+  const result = await confirmStudyProposal({
+    messageId: 'assistant-study', proposal: studyProposal, controllers: new Map(),
+    updateProposal: (value) => failed.push(value),
+    createStudySession: async () => { throw new Error('Study service unavailable.') },
+    onSessionCreated() { assert.fail('failed create must not open a session') },
+  })
+  assert.equal(result, false)
+  assert.equal(failed.at(-1).status, 'pending')
+  assert.equal(failed.at(-1).confirmationKey, studyProposal.confirmationKey)
 })

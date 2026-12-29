@@ -33,6 +33,7 @@ export default function App() {
   const [activePage, setActivePage] = useState(initialPageFromUrl)
   const [chatLaunchRequest, setChatLaunchRequest] = useState(null)
   const [studyLaunchTask, setStudyLaunchTask] = useState(null)
+  const [studyLaunchSession, setStudyLaunchSession] = useState(null)
   const [dismissedLinkMessage, setDismissedLinkMessage] = useState('')
   const [dismissedEmailLinkMessage, setDismissedEmailLinkMessage] = useState('')
   const previousUserId = useRef(auth.userId)
@@ -65,6 +66,7 @@ export default function App() {
     previousUserId.current = auth.userId
     setChatLaunchRequest(null)
     setStudyLaunchTask(null)
+    setStudyLaunchSession(null)
   }, [auth.userId])
 
   const launchDashboardChat = (prompt, conversationId = null) => {
@@ -108,9 +110,9 @@ export default function App() {
       </div>}
       <AppLayout activePage={activePage} onNavigate={setActivePage}>
         {activePage === 'Dashboard' ? <DashboardHero onNavigate={setActivePage} onPromptLaunch={launchDashboardChat} />
-          : activePage === 'AI Assistant' || activePage === 'AI Chat' ? <ChatPage launchRequest={chatLaunchRequest} onLaunchConsumed={consumeChatLaunch} onNavigate={setActivePage} />
+          : activePage === 'AI Assistant' || activePage === 'AI Chat' ? <ChatPage launchRequest={chatLaunchRequest} onLaunchConsumed={consumeChatLaunch} onNavigate={setActivePage} onOpenStudySession={(session) => { setStudyLaunchSession(session); setActivePage('Study Session') }} />
             : activePage === 'My Tasks' ? <TasksPage onNavigate={setActivePage} onStartStudy={(task) => { setStudyLaunchTask(task); setActivePage('Study Session') }} />
-              : activePage === 'Study Session' ? <StudySessionPage key={auth.userId} initialTask={studyLaunchTask} onNavigate={setActivePage} />
+              : activePage === 'Study Session' ? <StudySessionPage key={auth.userId} initialTask={studyLaunchTask} initialSession={studyLaunchSession} onNavigate={setActivePage} />
               : activePage === 'Personal Memory' ? <PersonalMemoryPage />
                 : activePage === 'PDF Tools' ? <PdfToolsPage onNavigate={setActivePage} />
             : activePage === 'Coding Assistant' ? <CodingAssistantPage key={auth.userId} onNavigate={setActivePage} />

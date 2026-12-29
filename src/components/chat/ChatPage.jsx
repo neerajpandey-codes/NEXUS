@@ -14,7 +14,7 @@ import { createVoiceOutput } from '../../lib/voice.js'
 import { useAuth } from '../../context/AuthContext.js'
 import { dispatchDashboardPrompt } from '../../lib/dashboardWorkspace.js'
 import { resolveSelectedChatModel } from '../../lib/chatModelSelection.js'
-import { createUserTask, deleteUserTask, executeActionProposal, fetchChatModelRegistry, fetchChatQuota, GuestChatQuotaError, sendChatMessage, updateUserTask, uploadPdf } from '../../lib/api.js'
+import { createStudySession, createUserTask, deleteUserTask, executeActionProposal, fetchChatModelRegistry, fetchChatQuota, GuestChatQuotaError, sendChatMessage, updateUserTask, uploadPdf } from '../../lib/api.js'
 import { useModalFocus } from '../../hooks/useModalFocus.js'
 import {
   deleteConversationDocuments,
@@ -41,6 +41,7 @@ import {
   confirmTaskEditProposal as confirmTaskEditProposalAction,
   confirmActionProposal as confirmActionProposalAction,
   confirmTaskProposal as confirmTaskProposalAction,
+  confirmStudyProposal as confirmStudyProposalAction,
 } from '../../lib/taskProposalFlow.js'
 
 function ChatSessionGate({ children, loading = false }) {
@@ -51,16 +52,16 @@ function ChatSessionGate({ children, loading = false }) {
   )
 }
 
-export default function ChatPage({ launchRequest = null, onLaunchConsumed, onNavigate }) {
+export default function ChatPage({ launchRequest = null, onLaunchConsumed, onNavigate, onOpenStudySession }) {
   const { isLoading, isAuthenticated, userId, isAnonymous } = useAuth()
   if (isLoading) return <ChatSessionGate loading />
   if (!isAuthenticated || !userId) {
     return <ChatSessionGate>Sign in or continue as a guest to access your private chat history and PDFs.</ChatSessionGate>
   }
-  return <AuthenticatedChatPage key={userId} userId={userId} isAnonymous={isAnonymous} launchRequest={launchRequest} onLaunchConsumed={onLaunchConsumed} onNavigate={onNavigate} />
+  return <AuthenticatedChatPage key={userId} userId={userId} isAnonymous={isAnonymous} launchRequest={launchRequest} onLaunchConsumed={onLaunchConsumed} onNavigate={onNavigate} onOpenStudySession={onOpenStudySession} />
 }
 
-function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchConsumed, onNavigate }) {
+function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchConsumed, onNavigate, onOpenStudySession }) {
   const [preferences, setPreferences] = useSettingsPreferences()
   const [speakingMessageId, setSpeakingMessageId] = useState(null)
   const voiceOutputRef = useRef(null)
@@ -440,6 +441,10 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
           status: 'pending',
         } } : {}),
         ...(reply.actionPending ? { actionPending: true } : {}),
+        ...(reply.studyProposal ? { studyProposal: {
+          ...reply.studyProposal,
+          status: 'pending',
+        } } : {}),
         webSearch: webSearchEnabled,
         time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
       }
@@ -620,6 +625,41 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
     )
   }
 
+  const updateStudyProposal = (conversationId, messageId, studyProposal) => {
+    setConversations((current) => current.map((conversation) => conversation.id === conversationId
+      ? { ...conversation, messages: conversation.messages.map((message) => message.id === messageId
+        ? { ...message, studyProposal }
+        : message) }
+      : conversation))
+  }
+
+  const confirmStudyProposal = async (messageId) => {
+    const conversationId = activeId
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    const proposal = message?.studyProposal
+    if (!proposal) return
+    return confirmStudyProposalAction({
+      messageId,
+      proposal,
+      controllers: taskConfirmationControllersRef.current,
+      updateProposal: (nextProposal) => updateStudyProposal(conversationId, messageId, nextProposal),
+      createStudySession,
+      onSessionCreated: (session) => {
+        if (onOpenStudySession) onOpenStudySession(session)
+        else onNavigate?.('Study Session')
+      },
+    })
+  }
+
+  const cancelStudyProposal = (messageId) => {
+    const message = activeConversation?.messages.find((item) => item.id === messageId)
+    if (!message?.studyProposal) return
+    cancelTaskProposalAction(
+      message.studyProposal,
+      (nextProposal) => updateStudyProposal(activeId, messageId, nextProposal),
+    )
+  }
+
   const summarizeDocuments = () => {
     if (!activeConversation?.documents?.length || typingId !== null) return
     void sendMessage('Summarize the attached PDF documents. Give a concise overview and cite the source filename and page number for key points. If the retrieved passages do not support a point, say so instead of guessing.')
@@ -728,6 +768,9 @@ function AuthenticatedChatPage({ userId, isAnonymous, launchRequest, onLaunchCon
                     onCancelTaskDelete={cancelTaskDeleteProposal}
                     onConfirmAction={confirmActionProposal}
                     onCancelAction={cancelActionProposal}
+                    onConfirmStudy={confirmStudyProposal}
+                    onCancelStudy={cancelStudyProposal}
+                    onOpenStudy={() => onNavigate?.('Study Session')}
                     voiceOutputEnabled={preferences.voice?.outputEnabled !== false}
                     isSpeaking={speakingMessageId === message.id}
                     onToggleSpeak={toggleSpeakMessage}

@@ -7,8 +7,9 @@ import TaskProposalCard from './TaskProposalCard.jsx'
 import TaskEditProposalCard from './TaskEditProposalCard.jsx'
 import TaskDeleteProposalCard from './TaskDeleteProposalCard.jsx'
 import ActionProposalCard from './ActionProposalCard.jsx'
+import StudyProposalCard from './StudyProposalCard.jsx'
 
-export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit, onConfirmTaskDelete, onCancelTaskDelete, onConfirmAction, onCancelAction, voiceOutputEnabled = true, isSpeaking = false, onToggleSpeak, onRetry }) {
+export default function ChatMessage({ message, onConfirmTask, onCancelTask, onConfirmTaskEdit, onCancelTaskEdit, onConfirmTaskDelete, onCancelTaskDelete, onConfirmAction, onCancelAction, onConfirmStudy, onCancelStudy, onOpenStudy, voiceOutputEnabled = true, isSpeaking = false, onToggleSpeak, onRetry }) {
   const [copied, setCopied] = useState(false)
   const isAssistant = message.role === 'assistant'
   const sources = isAssistant ? normalizeSources(message.sources) : []
@@ -68,6 +69,14 @@ export default function ChatMessage({ message, onConfirmTask, onCancelTask, onCo
           error={message.actionProposal.error}
           onConfirm={() => onConfirmAction?.(message.id)}
           onCancel={() => onCancelAction?.(message.id)}
+        />}
+        {isAssistant && message.studyProposal && <StudyProposalCard
+          proposal={message.studyProposal}
+          status={message.studyProposal.status}
+          error={message.studyProposal.error}
+          onConfirm={() => onConfirmStudy?.(message.id)}
+          onCancel={() => onCancelStudy?.(message.id)}
+          onOpenStudy={onOpenStudy}
         />}
         {sources.length > 0 && <section aria-label="Sources" className="mt-3 rounded-xl border border-nexus-subtle bg-black/10 p-3">
           <h3 className="mb-2 text-[9px] font-medium uppercase tracking-[0.14em] text-slate-500">Sources</h3>

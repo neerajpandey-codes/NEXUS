@@ -31,6 +31,14 @@ You can try it as a guest, or sign in with Google / email.
 - Web search (Tavily) when a question needs current information
 - Personalization: response style (concise / balanced / detailed), chat
   language (English / Hinglish), and preferred focus hours
+- **Chat knows your study state**: recent Study Session scores, weak
+  topics, study tasks due today/tomorrow, and study-related memories are
+  part of the assistant's context, so *"what should I study today?"*
+  answers from your real weak topics instead of guessing
+- **Chat can start a Study Session**: say *"I want to study organic
+  chemistry for 45 minutes"* (Roman Hinglish works too) and NEXUS shows
+  a confirm-first proposal card; confirming creates the session and
+  opens it ready to study. Nothing is created without confirmation
 
 ### Tasks the AI can actually manage
 - Say *"add a task to practise DSA tomorrow at 6 PM"* — NEXUS shows a
@@ -217,6 +225,7 @@ See `backend\.env.example` for the full list with defaults.
 - [x] Provider reliability: fallback, health status, friendly retries
 - [x] Final professional UI
 - [x] AI Study Session: notes + timer + quiz + graded report + confirmed revision task
+- [x] Chat connected to study: weak-topic-aware answers + confirm-first session proposals from chat
 - [ ] Persistent storage + always-on hosting (paid tier, future)
 - [ ] Cross-device preference sync
 - [ ] Custom domain

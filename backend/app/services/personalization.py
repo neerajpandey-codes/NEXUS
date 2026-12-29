@@ -19,6 +19,12 @@ _NEXT_TASK_PATTERNS = (
     re.compile(r"\b(?:suggest|recommend) (?:my )?next task\b", re.I),
     re.compile(r"\bab (?:kya|konsa task) kar(?:u|un|na chahiye)\b", re.I),
     re.compile(r"\bnext task (?:kya|konsa) hai\b", re.I),
+    # Phase C1: study-flavoured "what next" questions answer from real
+    # tasks + weak topics instead of a model guess.
+    re.compile(r"\baaj kya (?:padhu|padhna chahiye|karu|karun)\b", re.I),
+    re.compile(r"\bkya padhna chahiye\b", re.I),
+    re.compile(r"\bwhat should i study\b", re.I),
+    re.compile(r"\bwhich (?:topic|subject|chapter) should i study\b", re.I),
 )
 
 # Conservative durable-preference statements. Questions and one-off/temporary
@@ -103,19 +109,21 @@ def rank_next_tasks(tasks: list[dict], *, now: datetime) -> list[tuple[int, date
 
 
 def build_next_task_response(
-    tasks: list[dict], *, timezone_name: str, now: datetime, preferences=None
+    tasks: list[dict], *, timezone_name: str, now: datetime, preferences=None,
+    study_note: str | None = None,
 ) -> str:
     zone = resolve_user_timezone(timezone_name)
     local_now = now.astimezone(zone)
     ranked = rank_next_tasks(tasks, now=local_now)
     hinglish = getattr(preferences, "language", "english") == "hinglish"
     if not ranked:
-        return (
+        base = (
             "Abhi koi open task nahi hai bhai. Ek task add karo, phir main bata dunga pehle kya karna hai."
             if hinglish else
             "You have no open tasks. Add one in My Tasks or ask me to create a task, "
             "and I will help you pick what to do first."
         )
+        return f"{base}\n\n{study_note}" if study_note else base
     _, due, task, reason = ranked[0]
     due_label = ""
     if due is not None:
@@ -143,6 +151,8 @@ def build_next_task_response(
                 if hinglish else
                 f"Your preferred focus hours are {start:02d}:00-{end:02d}:00 if you would rather schedule it then."
             )
+    if study_note:
+        lines.append(study_note)
     return "\n\n".join(lines)
 
 

@@ -141,3 +141,16 @@ class StudySessionResponse(BaseModel):
 
 class StudySessionListResponse(BaseModel):
     sessions: list[StudySessionResponse]
+
+
+class StudyProposalResponse(BaseModel):
+    """Confirm-first Study Session proposal from chat (Phase C1).
+
+    Nothing is created until the student confirms; confirmation creates
+    the session through the existing study API using this key as the
+    Idempotency-Key, so a double confirm creates exactly one session.
+    """
+
+    topic: str = Field(min_length=1, max_length=200)
+    duration_minutes: int = Field(ge=5, le=180)
+    confirmation_key: UUID
