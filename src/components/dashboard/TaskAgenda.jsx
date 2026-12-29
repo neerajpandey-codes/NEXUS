@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Circle, Clock3, LoaderCircle, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Check, Circle, Clock3, GraduationCap, LoaderCircle, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { useModalFocus } from '../../hooks/useModalFocus.js'
 import { completeUserTask, createUserTask, deleteUserTask, fetchUserTasks, updateUserTask } from '../../lib/api.js'
 import { browserTimeZone, groupTasksByDueDate, toLocalDateTimeInput, USER_TASKS_UPDATED_EVENT, validateTaskDraft } from '../../lib/personalWorkspace.js'
@@ -16,7 +16,7 @@ function formatDueDate(value, timeZone) {
   } catch { return 'Due date unavailable' }
 }
 
-function TaskRow({ task, busy, onEdit, onComplete, onDelete, compact = false }) {
+function TaskRow({ task, busy, onEdit, onComplete, onDelete, onStartStudy, compact = false }) {
   return <div className="flex min-w-0 items-start gap-3 border-t border-nexus-subtle py-3 first:border-t-0">
     <button type="button" disabled={busy} onClick={() => onComplete(task)} aria-label={task.status === 'completed' ? `Reopen ${task.title}` : `Complete ${task.title}`} className="mt-0.5 grid min-h-8 min-w-8 place-items-center rounded-lg text-nexus-cyan hover:bg-nexus-cyan/10 disabled:opacity-40">
       {task.status === 'completed' ? <Check size={16} /> : <Circle size={15} />}
@@ -27,13 +27,14 @@ function TaskRow({ task, busy, onEdit, onComplete, onDelete, compact = false }) 
       <p className="mt-1.5 flex items-center gap-1 text-[9px] text-slate-500"><Clock3 size={11} aria-hidden="true" />{formatDueDate(task.dueAt, task.timezone)}{task.dueAt && <span className="text-slate-600">· {task.timezone}</span>}</p>
     </div>
     {!compact && <div className="flex shrink-0 items-center gap-1">
+      {task.status !== 'completed' && onStartStudy && <button type="button" disabled={busy} onClick={() => onStartStudy(task)} aria-label={`Study ${task.title}`} title="Start a study session" className="grid min-h-9 min-w-9 place-items-center rounded-lg text-slate-500 hover:bg-nexus-cyan/10 hover:text-nexus-cyan disabled:opacity-40"><GraduationCap size={14} /></button>}
       <button type="button" disabled={busy} onClick={() => onEdit(task)} aria-label={`Edit ${task.title}`} className="grid min-h-9 min-w-9 place-items-center rounded-lg text-slate-500 hover:bg-white/[0.05] hover:text-slate-200 disabled:opacity-40"><Pencil size={13} /></button>
       <button type="button" disabled={busy} onClick={() => onDelete(task)} aria-label={`Delete ${task.title}`} className="grid min-h-9 min-w-9 place-items-center rounded-lg text-slate-500 hover:bg-rose-400/10 hover:text-rose-300 disabled:opacity-40"><Trash2 size={13} /></button>
     </div>}
   </div>
 }
 
-export default function TaskAgenda({ userId, authLoading, compact = false, onNavigate }) {
+export default function TaskAgenda({ userId, authLoading, compact = false, onNavigate, onStartStudy }) {
   const [snapshot, setSnapshot] = useState(null)
   const [draft, setDraft] = useState(initialDraft)
   const [editingId, setEditingId] = useState(null)
@@ -174,7 +175,7 @@ export default function TaskAgenda({ userId, authLoading, compact = false, onNav
     const shown = limit ? items.slice(0, limit) : items
     const content = <ul className="mt-1">{shown.map((task) => <li key={task.id}>
       {confirmDeleteId === task.id ? <div className="flex items-center justify-between gap-3 border-t border-nexus-subtle py-3 text-xs"><span className="text-slate-300">Delete “{task.title}”?</span><span className="flex gap-2"><button type="button" disabled={busyId === task.id} onClick={() => setConfirmDeleteId(null)} className="min-h-9 rounded-lg px-3 text-slate-400 hover:bg-white/[0.05]">Keep</button><button type="button" disabled={busyId === task.id} onClick={() => remove(task)} className="min-h-9 rounded-lg bg-rose-400/10 px-3 text-rose-200 disabled:opacity-50">{busyId === task.id ? 'Deleting…' : 'Delete'}</button></span></div>
-        : <TaskRow task={task} busy={busyId === task.id} onEdit={openEdit} onComplete={complete} onDelete={(item) => setConfirmDeleteId(item.id)} compact={compact} />}
+        : <TaskRow task={task} busy={busyId === task.id} onEdit={openEdit} onComplete={complete} onDelete={(item) => setConfirmDeleteId(item.id)} onStartStudy={onStartStudy} compact={compact} />}
     </li>)}</ul>
     return collapsible ? <details className="mt-4 border-t border-nexus-subtle pt-3"><summary className="cursor-pointer text-[10px] font-medium text-slate-500">{title} · {items.length}</summary>{content}</details>
       : <section className="mt-4 first:mt-0"><h4 className={`text-[10px] font-semibold uppercase tracking-[0.14em] ${overdue ? 'text-rose-300' : 'text-slate-500'}`}>{title} <span className="ml-1 font-normal text-slate-600">{items.length}</span></h4>{content}</section>

@@ -1,9 +1,10 @@
-import { BarChart3, BrainCircuit, Code2, FileText, LayoutDashboard, ListTodo, MessageSquareText, Presentation, Settings2, UserRound } from 'lucide-react'
+import { BarChart3, BrainCircuit, Code2, FileText, GraduationCap, LayoutDashboard, ListTodo, MessageSquareText, Presentation, Settings2, UserRound } from 'lucide-react'
 
 export const primaryNavigationItems = [
   { label: 'Dashboard', icon: LayoutDashboard },
   { label: 'AI Assistant', icon: MessageSquareText },
   { label: 'My Tasks', icon: ListTodo },
+  { label: 'Study Session', icon: GraduationCap },
   { label: 'Personal Memory', icon: BrainCircuit },
   { label: 'PDF Tools', icon: FileText },
   { label: 'Settings', icon: Settings2 },

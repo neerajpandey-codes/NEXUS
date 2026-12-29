@@ -791,6 +791,150 @@ export async function deletePersonalMemory(memoryId, { signal, request = authent
   await requestUserResource(`personal-memory/${memoryId}`, { method: 'DELETE', signal, request, type: 'memory' })
 }
 
+
+const studyStatuses = ['pack_failed', 'ready', 'studying', 'paused', 'quiz', 'grading_failed', 'completed']
+
+function normalizeStudySession(value) {
+  const invalid = () => { throw new Error('The study service returned invalid session data.') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || !resourceIdPattern.test(value.id)
+    || !(value.task_id === null || resourceIdPattern.test(value.task_id))
+    || typeof value.topic !== 'string' || !value.topic.trim()
+    || !Number.isInteger(value.duration_minutes)
+    || !studyStatuses.includes(value.status)
+    || !Array.isArray(value.notes) || !Array.isArray(value.questions)
+    || !Array.isArray(value.answers) || !Array.isArray(value.results)) invalid()
+  return {
+    id: value.id,
+    taskId: value.task_id,
+    topic: value.topic,
+    durationMinutes: value.duration_minutes,
+    status: value.status,
+    notes: value.notes,
+    questions: value.questions,
+    answers: value.answers,
+    results: value.results.map((result) => ({
+      question: result.question,
+      subtopic: result.subtopic,
+      yourAnswer: result.your_answer,
+      correct: result.correct,
+      feedback: result.feedback,
+      correctAnswer: result.correct_answer,
+    })),
+    report: value.report ? {
+      score: value.report.score,
+      totalQuestions: value.report.total_questions,
+      weakTopics: value.report.weak_topics,
+      revise: value.report.revise,
+      summary: value.report.summary,
+      nextStep: value.report.next_step,
+      plannedMinutes: value.report.planned_minutes,
+      studiedSeconds: value.report.studied_seconds,
+    } : null,
+    score: value.score,
+    totalQuestions: value.total_questions,
+    startedAt: value.started_at,
+    endsAt: value.ends_at,
+    remainingSeconds: value.remaining_seconds,
+    studiedSeconds: value.studied_seconds,
+    revisionTaskId: value.revision_task_id,
+    memoryId: value.memory_id,
+    createdAt: value.created_at,
+    updatedAt: value.updated_at,
+    completedAt: value.completed_at,
+    guestMessagesRemaining: value.guest_messages_remaining ?? null,
+  }
+}
+
+async function requestStudy(path, { method = 'GET', body, signal, request = authenticatedFetch, extraHeaders = {} } = {}) {
+  assertApiConfigured()
+  let response
+  try {
+    response = await request(`${apiBaseUrl}/api/${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...extraHeaders,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted || error instanceof ApiConfigurationError) throw error
+    throw new Error('Study Sessions could not be reached. Your session is saved — please try again.')
+  }
+  let result = null
+  try { result = await response.json() } catch {
+    if (response.ok) throw new Error('The study service returned an unreadable response.')
+  }
+  if (!response.ok) {
+    const detail = result?.detail
+    const message = typeof detail === 'string' ? detail
+      : typeof detail?.message === 'string' ? detail.message : null
+    if (response.status === 401) throw new Error('Sign in again to use Study Sessions.')
+    throw new Error(message || 'Study Sessions are temporarily unavailable. Please try again.')
+  }
+  return result
+}
+
+export async function fetchStudySessions({ signal, request = authenticatedFetch } = {}) {
+  const result = await requestStudy('study/sessions', { signal, request })
+  if (!Array.isArray(result?.sessions)) throw new Error('The study service returned invalid session data.')
+  return result.sessions.map(normalizeStudySession)
+}
+
+export async function createStudySession({ topic, taskId = null, durationMinutes }, { signal, request = authenticatedFetch, idempotencyKey = null } = {}) {
+  return normalizeStudySession(await requestStudy('study/sessions', {
+    method: 'POST',
+    body: { topic, task_id: taskId, duration_minutes: durationMinutes },
+    signal, request,
+    ...(idempotencyKey ? { extraHeaders: { 'Idempotency-Key': idempotencyKey } } : {}),
+  }))
+}
+
+export async function retryStudyPack(sessionId, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(sessionId)) throw new Error('Invalid study session identifier.')
+  return normalizeStudySession(await requestStudy(`study/sessions/${sessionId}/pack`, {
+    method: 'POST', signal, request,
+  }))
+}
+
+export async function studyTimerAction(sessionId, action, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(sessionId)) throw new Error('Invalid study session identifier.')
+  return normalizeStudySession(await requestStudy(`study/sessions/${sessionId}/timer`, {
+    method: 'POST', body: { action }, signal, request,
+  }))
+}
+
+export async function submitStudyAnswers(sessionId, answers, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(sessionId)) throw new Error('Invalid study session identifier.')
+  return normalizeStudySession(await requestStudy(`study/sessions/${sessionId}/answers`, {
+    method: 'POST', body: { answers }, signal, request,
+  }))
+}
+
+export async function retryStudyGrading(sessionId, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(sessionId)) throw new Error('Invalid study session identifier.')
+  return normalizeStudySession(await requestStudy(`study/sessions/${sessionId}/grade`, {
+    method: 'POST', signal, request,
+  }))
+}
+
+export async function confirmStudyRevisionTask(sessionId, timezone, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(sessionId)) throw new Error('Invalid study session identifier.')
+  return normalizeStudySession(await requestStudy(`study/sessions/${sessionId}/confirm-revision-task`, {
+    method: 'POST', body: { timezone }, signal, request,
+  }))
+}
+
+export async function confirmStudyMemory(sessionId, timezone, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(sessionId)) throw new Error('Invalid study session identifier.')
+  return normalizeStudySession(await requestStudy(`study/sessions/${sessionId}/confirm-memory`, {
+    method: 'POST', body: { timezone }, signal, request,
+  }))
+}
+
 export class GuestChatQuotaError extends Error {
   constructor(code, message, retryAfter = null, limit = null) {
     super(message)

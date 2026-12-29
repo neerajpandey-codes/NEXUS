@@ -307,11 +307,14 @@ def _generate_chat_reply_once(
 AUTO_RETRY_TIMEOUT_BUDGET_SECONDS = 25
 
 
-def generate_chat_reply(message: str, **kwargs) -> str:
+def generate_chat_reply(message: str, *, auto_retry: bool = True, **kwargs) -> str:
     try:
         return _generate_chat_reply_once(message, **kwargs)
     except ChatProviderTimeoutError:
-        if (kwargs.get("timeout_seconds") or 0) < 30:
+        # Callers with their own saved-state + manual Retry (Study
+        # Sessions) pass auto_retry=False so a slow provider fails fast
+        # instead of adding another 25s wait on top of the budget.
+        if not auto_retry or (kwargs.get("timeout_seconds") or 0) < 30:
             raise
         logger.warning("chat_provider_auto_retry category=timeout")
         retry_kwargs = dict(kwargs)

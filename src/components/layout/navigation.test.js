@@ -15,7 +15,7 @@ after(async () => vite.close())
 
 test('primary sidebar navigation has the approved assistant destinations and active state', () => {
   assert.deepEqual(primaryNavigationItems.map(({ label }) => label), [
-    'Dashboard', 'AI Assistant', 'My Tasks', 'Personal Memory', 'PDF Tools', 'Settings',
+    'Dashboard', 'AI Assistant', 'My Tasks', 'Study Session', 'Personal Memory', 'PDF Tools', 'Settings',
   ])
   const markup = renderToStaticMarkup(createElement(Sidebar, {
     activePage: 'My Tasks', onNavigate() {}, collapsed: false, onToggle() {}, backendHealth: { status: 'unknown' },
@@ -25,6 +25,8 @@ test('primary sidebar navigation has the approved assistant destinations and act
   assert.match(markup, /More tools/)
   for (const label of ['Coding Assistant', 'Presentations', 'Analytics']) assert.match(markup, new RegExp(label))
   assert.doesNotMatch(markup, />Models</)
+  assert.doesNotMatch(markup, />Image Studio</)
+  assert.match(markup, /Study Session/)
   assert.equal(secondaryNavigationItems.some(({ label }) => label === 'Models'), false)
 })
 

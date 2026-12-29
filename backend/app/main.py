@@ -20,6 +20,7 @@ from app.api.routes.owner import router as owner_router
 from app.api.routes.tasks import router as tasks_router
 from app.api.routes.actions import router as actions_router
 from app.api.routes.reminders import router as reminders_router
+from app.api.routes.study import router as study_router
 from app.core.config import settings
 from app.core.request_body_limits import PdfRequestBodyLimitMiddleware
 from app.services.image_history import image_history_store
@@ -28,6 +29,7 @@ from app.services.owner_profile import owner_profile_store
 from app.services.push_delivery import make_push_sender, push_configured
 from app.services.reminders import scheduler_loop
 from app.services.task_store import workspace_store
+from app.services.study_store import study_store
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,7 @@ async def lifespan(app: FastAPI):
     guest_chat_quota_store.initialize()
     owner_profile_store.initialize()
     workspace_store.initialize()
+    study_store.initialize()
     app.state.local_initialization_complete = True
     # Phase 4B reminder scheduler: one asyncio loop in this process,
     # 30 s tick, first tick immediately (restart recovery). It runs even
@@ -102,6 +105,7 @@ app.include_router(owner_router, prefix=settings.api_prefix)
 app.include_router(tasks_router, prefix=settings.api_prefix)
 app.include_router(actions_router, prefix=settings.api_prefix)
 app.include_router(reminders_router, prefix=settings.api_prefix)
+app.include_router(study_router, prefix=settings.api_prefix)
 app.include_router(documents_router, prefix=settings.api_prefix)
 app.include_router(images_router, prefix=settings.api_prefix)
 

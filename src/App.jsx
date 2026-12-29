@@ -9,6 +9,7 @@ import AuthPage from './pages/AuthPage.jsx'
 import CodingAssistantPage from './pages/CodingAssistantPage.jsx'
 import PresentationGeneratorPage from './pages/PresentationGeneratorPage.jsx'
 import TasksPage from './pages/TasksPage.jsx'
+import StudySessionPage from './pages/StudySessionPage.jsx'
 import PersonalMemoryPage from './pages/PersonalMemoryPage.jsx'
 import PdfToolsPage from './pages/PdfToolsPage.jsx'
 import { SettingsPreferencesProvider } from './hooks/useSettingsPreferences.js'
@@ -31,6 +32,7 @@ export default function App() {
   const auth = useAuth()
   const [activePage, setActivePage] = useState(initialPageFromUrl)
   const [chatLaunchRequest, setChatLaunchRequest] = useState(null)
+  const [studyLaunchTask, setStudyLaunchTask] = useState(null)
   const [dismissedLinkMessage, setDismissedLinkMessage] = useState('')
   const [dismissedEmailLinkMessage, setDismissedEmailLinkMessage] = useState('')
   const previousUserId = useRef(auth.userId)
@@ -62,6 +64,7 @@ export default function App() {
     if (previousUserId.current === auth.userId) return
     previousUserId.current = auth.userId
     setChatLaunchRequest(null)
+    setStudyLaunchTask(null)
   }, [auth.userId])
 
   const launchDashboardChat = (prompt, conversationId = null) => {
@@ -106,7 +109,8 @@ export default function App() {
       <AppLayout activePage={activePage} onNavigate={setActivePage}>
         {activePage === 'Dashboard' ? <DashboardHero onNavigate={setActivePage} onPromptLaunch={launchDashboardChat} />
           : activePage === 'AI Assistant' || activePage === 'AI Chat' ? <ChatPage launchRequest={chatLaunchRequest} onLaunchConsumed={consumeChatLaunch} onNavigate={setActivePage} />
-            : activePage === 'My Tasks' ? <TasksPage onNavigate={setActivePage} />
+            : activePage === 'My Tasks' ? <TasksPage onNavigate={setActivePage} onStartStudy={(task) => { setStudyLaunchTask(task); setActivePage('Study Session') }} />
+              : activePage === 'Study Session' ? <StudySessionPage key={auth.userId} initialTask={studyLaunchTask} onNavigate={setActivePage} />
               : activePage === 'Personal Memory' ? <PersonalMemoryPage />
                 : activePage === 'PDF Tools' ? <PdfToolsPage onNavigate={setActivePage} />
             : activePage === 'Coding Assistant' ? <CodingAssistantPage key={auth.userId} onNavigate={setActivePage} />

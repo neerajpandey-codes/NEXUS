@@ -49,10 +49,23 @@ You can try it as a guest, or sign in with Google / email.
   test-notification button in Settings
 - Configurable lead time (15 minutes / 1 hour / 1 day)
 
+### AI Study Session
+- Pick a topic (or start from a task) and a study time — NEXUS builds a
+  **study pack**: revision notes plus a 5-question quiz
+- A timer runs while you study (pause/resume, finish early); the session is
+  saved server-side, so a refresh does not lose it
+- Answer the quiz in your own words — the AI checks each answer, explains
+  exactly what was wrong or missing, and shows the correct answer
+- Every session ends with a **report**: score, weak topics, what to revise,
+  and a suggested next step
+- From the report you can confirm a revision task for tomorrow and save your
+  weak topics to Personal Memory — both only after your explicit confirmation
+
 ### Personal Memory
 - Tell NEXUS *"Remember that I prefer morning study"* — it proposes saving it,
   and only saves on confirmation. It never silently stores personal details
-- Saved memories are used to personalize later chats
+- Saved memories are used to personalize later chats, including weak topics
+  saved from study-session reports
 
 ### Voice
 - Push-to-talk mic in the chat composer (browser Web Speech API); the
@@ -104,7 +117,7 @@ FastAPI backend ──► Supabase Auth (identity verification)
    │            ──► Tavily (web search)
    │            ──► Web Push services (reminders)
    ▼
-SQLite (tasks, memories, reminders, push subscriptions, audit log, image history)
+SQLite (tasks, study sessions, memories, reminders, push subscriptions, audit log, image history)
 ```
 
 - The Docker image builds the frontend and FastAPI serves it, so the whole
@@ -203,6 +216,7 @@ See `backend\.env.example` for the full list with defaults.
 - [x] Action Engine: complete/reopen, multi-task plans, memory save
 - [x] Provider reliability: fallback, health status, friendly retries
 - [x] Final professional UI
+- [x] AI Study Session: notes + timer + quiz + graded report + confirmed revision task
 - [ ] Persistent storage + always-on hosting (paid tier, future)
 - [ ] Cross-device preference sync
 - [ ] Custom domain

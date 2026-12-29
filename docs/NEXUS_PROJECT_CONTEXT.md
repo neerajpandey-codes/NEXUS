@@ -9,14 +9,15 @@ Unified assistant: tasks, schedules, personal memory, documents, chat, and event
 - Backend: Python, FastAPI, Uvicorn, SQLite + local file storage
 - Auth: Supabase Auth, Google OAuth, guest sessions; verified backend identity; user-scoped data isolation
 - AI: Gemini + OpenAI-compatible adapters (OpenRouter), model registry/selection, Tavily web search
-- Also: PDF extraction + contextual chat, Coding Assistant, Presentations, chat history, Personal Memory, task management. (Image Studio UI removed 2026-12-29, Phase A cleanup; backend image endpoints/history remain but are no longer surfaced in the UI.)
+- Also: AI Study Session (Phase B), PDF extraction + contextual chat, Coding Assistant, Presentations, chat history, Personal Memory, task management. (Image Studio UI removed 2026-12-29, Phase A cleanup; backend image endpoints/history remain but are no longer surfaced in the UI.)
 
 ## Key files
 - Backend: `backend/app/main.py`, `backend/app/api/routes/chat.py`, `backend/app/api/routes/tasks.py`, `backend/app/services/task_store.py`, `backend/app/services/task_assistant.py`, `backend/app/services/chat_completion.py`, `backend/app/services/chat_model_registry.py`, `backend/app/core/dependencies.py`, `backend/app/schemas/chat.py`
-- Frontend: `src/App.jsx`, `src/components/chat/ChatPage.jsx`, `src/components/dashboard/TaskAgenda.jsx`, `src/lib/api.js`, `src/lib/chatStorage.js`, `src/lib/taskProposalFlow.js`, `src/data/chatData.js`, `src/context/AuthContext.js`
+- Frontend: `src/App.jsx`, `src/components/chat/ChatPage.jsx`, `src/components/dashboard/TaskAgenda.jsx`, `src/pages/StudySessionPage.jsx`, `src/lib/api.js`, `src/lib/studySession.js`, `src/lib/chatStorage.js`, `src/lib/taskProposalFlow.js`, `src/data/chatData.js`, `src/context/AuthContext.js`
+- Study Session (Phase B): `backend/app/api/routes/study.py`, `backend/app/services/study_store.py`, `backend/app/services/study_assistant.py`, `backend/app/schemas/study.py`. Additive `nexus_study_sessions` table, owner-scoped; AI pack/grading via existing provider fallback with structured-JSON validation; revision task and Personal Memory save only after explicit confirmation (idempotent).
 
 ## Navigation (preserve)
-Primary: Dashboard, AI Assistant, My Tasks, Personal Memory, PDF Tools, Settings.
+Primary: Dashboard, AI Assistant, My Tasks, Study Session, Personal Memory, PDF Tools, Settings.
 More tools: Coding Assistant, Presentations, Analytics.
 Never reintroduce: Multi-Agent Workspace, Research Assistant (removed for provider reliability), Image Studio or the sidebar Models page (removed by owner decision 2026-12-29; model selection lives in the AI Assistant chat side rail).
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { BrainCircuit, FileText, ListTodo, MessageSquareText } from 'lucide-react'
+import { BrainCircuit, FileText, GraduationCap, ListTodo, MessageSquareText } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext.js'
 import PromptInput from './PromptInput.jsx'
 import DashboardOverview from './DashboardOverview.jsx'
@@ -10,6 +10,7 @@ import { readSettingsPreferences } from '../../lib/settingsStorage.js'
 
 const quickActions = [
   { label: 'My Tasks', icon: ListTodo },
+  { label: 'Study Session', icon: GraduationCap },
   { label: 'Personal Memory', icon: BrainCircuit },
   { label: 'PDF Tools', icon: FileText },
   { label: 'AI Assistant', icon: MessageSquareText },

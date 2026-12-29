@@ -1,11 +1,11 @@
 import { motion } from 'framer-motion'
-import { BrainCircuit, LayoutDashboard, ListTodo, Menu, MessageSquareText } from 'lucide-react'
+import { GraduationCap, LayoutDashboard, ListTodo, Menu, MessageSquareText } from 'lucide-react'
 
 const quickItems = [
   { label: 'Dashboard', short: 'Home', icon: LayoutDashboard },
   { label: 'AI Assistant', short: 'Assistant', icon: MessageSquareText },
   { label: 'My Tasks', short: 'Tasks', icon: ListTodo },
-  { label: 'Personal Memory', short: 'Memory', icon: BrainCircuit },
+  { label: 'Study Session', short: 'Study', icon: GraduationCap },
 ]
 
 export default function MobileNav({ activePage, onNavigate, onOpenMenu }) {
