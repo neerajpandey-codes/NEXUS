@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  STUDY_DURATIONS,
   formatCountdown,
   formatStudiedTime,
+  isRevisionTask,
   memoryPreview,
   remainingSeconds,
+  revisionNudge,
+  trendBarPercent,
+  weeklyHeadline,
   revisionTaskPreview,
   validateStudyTopic,
 } from './studySession.js'
@@ -17,6 +22,11 @@ test('vague topics ask for clarification, messy real topics pass', () => {
   assert.equal(messy.valid, true)
   assert.equal(messy.value, 'bhai physics chapter 5 padhna h kal exam h')
   assert.equal(validateStudyTopic('', { hasTask: true }).valid, true)
+})
+
+test('5-minute quick revision is a permanent duration option', () => {
+  assert.deepEqual(STUDY_DURATIONS, [5, 15, 25, 45, 60])
+  assert.equal(formatCountdown(5 * 60), '05:00')
 })
 
 test('countdown and studied time formatting', () => {
@@ -61,4 +71,25 @@ test('confirmation previews say exactly what will be created or saved', () => {
   assert.match(revisionTaskPreview(session), /Friction, Units/)
   assert.match(memoryPreview(session), /Personal Memory/)
   assert.match(memoryPreview(session), /3\/5/)
+})
+
+test('revision tasks are labelled and overdue revisions nudge (Phase C2)', () => {
+  const task = {
+    title: 'Revise Physics', description: 'Revision from your study session report (2/5).',
+    status: 'pending', dueAt: '2026-12-29T03:30:00Z',
+  }
+  assert.equal(isRevisionTask(task), true)
+  assert.equal(isRevisionTask({ title: 'Buy milk', description: '' }), false)
+  assert.match(revisionNudge(task, new Date('2026-12-31T10:00:00')), /overdue/)
+  assert.equal(revisionNudge({ ...task, status: 'completed' }), null)
+})
+
+test('weekly headline and trend bars are honest with no data (Phase C2)', () => {
+  assert.match(weeklyHeadline({ hasData: false }), /first session/)
+  assert.match(
+    weeklyHeadline({ hasData: true, completedSessions: 3, averageScore: 4 }),
+    /3 sessions this week, average 4\/5/,
+  )
+  assert.equal(trendBarPercent({ studiedSeconds: 450 }, 900), 50)
+  assert.equal(trendBarPercent({ studiedSeconds: 450 }, 0), 0)
 })

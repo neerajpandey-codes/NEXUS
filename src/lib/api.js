@@ -951,6 +951,66 @@ export async function confirmStudyMemory(sessionId, timezone, { signal, request 
   }))
 }
 
+function normalizeWeeklySummary(value) {
+  const invalid = () => { throw new Error('The study service returned invalid weekly report data.') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || typeof value.has_data !== 'boolean'
+    || !Number.isInteger(value.total_sessions)
+    || !Number.isInteger(value.completed_sessions)
+    || !Number.isInteger(value.total_studied_seconds)
+    || !Number.isInteger(value.streak_days)
+    || !Array.isArray(value.trend) || !Array.isArray(value.weak_topics)
+    || !Array.isArray(value.strong_topics) || !Array.isArray(value.revision_tasks)
+    || !Array.isArray(value.tips)) invalid()
+  const topicCounts = (items) => items
+    .filter((item) => item && typeof item.topic === 'string' && Number.isInteger(item.count))
+    .map((item) => ({ topic: item.topic, count: item.count }))
+  return {
+    windowStart: value.window_start,
+    windowEnd: value.window_end,
+    hasData: value.has_data,
+    totalSessions: value.total_sessions,
+    completedSessions: value.completed_sessions,
+    totalStudiedSeconds: value.total_studied_seconds,
+    averageScore: value.average_score,
+    averagePercent: value.average_percent,
+    streakDays: value.streak_days,
+    trend: value.trend.map((day) => ({
+      date: day.date,
+      sessions: day.sessions,
+      completedSessions: day.completed_sessions,
+      studiedSeconds: day.studied_seconds,
+      averageScore: day.average_score,
+    })),
+    weakTopics: topicCounts(value.weak_topics),
+    strongTopics: topicCounts(value.strong_topics),
+    revisionTasks: value.revision_tasks.map((task) => ({
+      id: task.id, title: task.title, dueAt: task.due_at, state: task.state,
+    })),
+    revisionDueTodayCount: value.revision_due_today_count,
+    revisionOverdueCount: value.revision_overdue_count,
+    unfinishedTopic: value.unfinished_topic,
+    suggestedNextTopic: value.suggested_next_topic,
+    tips: value.tips.filter((tip) => typeof tip === 'string' && tip.trim()),
+    tipsSource: value.tips_source,
+  }
+}
+
+export async function fetchWeeklyStudySummary({ timezone, includeAiTips = false, signal, request = authenticatedFetch } = {}) {
+  const params = new URLSearchParams()
+  if (timezone) params.set('timezone', timezone)
+  if (includeAiTips) params.set('include_ai_tips', 'true')
+  const query = params.toString()
+  return normalizeWeeklySummary(await requestStudy(
+    `study/weekly-summary${query ? `?${query}` : ''}`, { signal, request },
+  ))
+}
+
+export async function deleteStudySession(sessionId, { signal, request = authenticatedFetch } = {}) {
+  if (!resourceIdPattern.test(sessionId)) throw new Error('Invalid study session identifier.')
+  await requestStudy(`study/sessions/${sessionId}`, { method: 'DELETE', signal, request })
+}
+
 export class GuestChatQuotaError extends Error {
   constructor(code, message, retryAfter = null, limit = null) {
     super(message)

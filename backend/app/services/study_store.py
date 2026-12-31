@@ -170,6 +170,37 @@ class StudySessionStore:
             ).fetchall()
         return [self._session(row) for row in rows]
 
+    def list_sessions_since(self, user_id, since_iso: str, *, limit: int = 200) -> list[dict]:
+        """Owner-scoped sessions created/completed since a timestamp (C2)."""
+        owner = self._owner(user_id)
+        self.initialize()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM nexus_study_sessions WHERE owner_user_id = ? "
+                "AND (created_at >= ? OR completed_at >= ?) "
+                "ORDER BY created_at DESC, session_id LIMIT ?",
+                (owner, since_iso, since_iso, max(1, min(limit, 200))),
+            ).fetchall()
+        return [self._session(row) for row in rows]
+
+    def delete_unfinished_session(self, user_id, session_id: str) -> bool:
+        """Remove the owner's own unfinished session (start-new fix, C2).
+
+        Completed sessions are the student's report history and are never
+        deleted through this path.
+        """
+        owner = self._owner(user_id)
+        safe_id = str(UUID(session_id))
+        self.initialize()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            deleted = connection.execute(
+                "DELETE FROM nexus_study_sessions WHERE owner_user_id = ? "
+                "AND session_id = ? AND status != 'completed'",
+                (owner, safe_id),
+            ).rowcount
+        return deleted == 1
+
     def _update(self, owner: str, session_id: str, assignments: dict) -> dict | None:
         assignments = dict(assignments)
         assignments["updated_at"] = _iso(_utc_now())

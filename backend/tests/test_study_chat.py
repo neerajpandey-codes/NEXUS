@@ -136,6 +136,16 @@ def test_parse_study_intent_messy_hinglish_and_english():
     assert intent.duration_minutes == 45
     assert intent.hinglish is False
 
+    # 5-minute quick revision is a permanent option (owner, 2026-12-31):
+    # chat must accept it, not clamp it up to 15.
+    intent = parse_study_intent("I want to study Isomerism for 5 minutes")
+    assert intent.decision == "proposal"
+    assert intent.topic == "Isomerism"
+    assert intent.duration_minutes == 5
+
+    intent = parse_study_intent("bhai isomerism padhna h 5 minute")
+    assert intent.duration_minutes == 5
+
     intent = parse_study_intent("kal physics ka exam hai")
     assert intent.decision == "proposal" and intent.topic == "physics"
 

@@ -13,7 +13,7 @@ from datetime import datetime, time, timedelta, timezone
 from uuid import UUID, uuid5, NAMESPACE_URL
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.core.config import settings
 from app.core.dependencies import get_current_user
@@ -26,6 +26,7 @@ from app.schemas.study import (
     StudySessionListResponse,
     StudySessionResponse,
     StudyTimerAction,
+    WeeklyStudySummaryResponse,
     topic_needs_clarification,
 )
 from app.services.chat_completion import generate_chat_reply
@@ -51,6 +52,12 @@ from app.services.study_store import (
     StudyStateConflict,
     public_session,
     study_store,
+)
+from app.services.study_weekly import (
+    build_tips_request,
+    build_weekly_summary,
+    resolve_zone,
+    validate_tips,
 )
 from app.services.task_store import MemoryLimitReached, workspace_store
 
@@ -233,6 +240,73 @@ def list_sessions(current_user: VerifiedUser = Depends(get_current_user)):
     except (OSError, sqlite3.Error):
         raise _storage_error("list") from None
     return StudySessionListResponse(sessions=[_response(item) for item in sessions])
+
+
+@router.get(
+    "/study/weekly-summary", response_model=WeeklyStudySummaryResponse, tags=["study"],
+)
+def weekly_summary(
+    timezone_name: str = Query(default="UTC", alias="timezone", max_length=64),
+    include_ai_tips: bool = False,
+    current_user: VerifiedUser = Depends(get_current_user),
+):
+    """Last-7-days teacher report (Phase C2).
+
+    Deterministic numbers/tips always return fast. AI tips are opt-in
+    (``include_ai_tips=true``), signed-in only so guest quota is never
+    spent on a dashboard card, compact, and any provider failure keeps
+    the deterministic tips — this endpoint never fails because of AI.
+    """
+    _limit("weekly_summary", current_user, ai=include_ai_tips)
+    zone = resolve_zone(timezone_name)
+    since = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat().replace("+00:00", "Z")
+    try:
+        sessions = study_store.list_sessions_since(current_user.user_id, since)
+        tasks = workspace_store.list_tasks(current_user.user_id, include_completed=False)
+    except (OSError, sqlite3.Error):
+        raise _storage_error("weekly_summary") from None
+    summary = build_weekly_summary(sessions, tasks, zone=zone)
+    if include_ai_tips and not current_user.is_anonymous and summary["completed_sessions"]:
+        try:
+            model = resolve_chat_model(None, settings)
+            message, instruction = build_tips_request(summary)
+            reply = generate_chat_reply(
+                message,
+                model_selection_id=model.selection_id,
+                history=[],
+                document_context=[],
+                configuration=settings,
+                timeout_seconds=25,
+                auto_retry=False,
+                additional_system_instruction=instruction,
+                response_validator=lambda text: validate_tips(text),
+            )
+            summary["tips"] = validate_tips(reply)
+            summary["tips_source"] = "ai"
+        except Exception:  # AI is an enhancement here, never a blocker.
+            logger.info("weekly_tips_ai_fallback category=provider_or_validation")
+    return WeeklyStudySummaryResponse(**summary)
+
+
+@router.delete("/study/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["study"])
+def delete_unfinished_session(
+    session_id: UUID, current_user: VerifiedUser = Depends(get_current_user),
+):
+    """Remove the owner's own unfinished session so they can start new."""
+    _limit("delete_session", current_user)
+    session = _get_owned(current_user, session_id)
+    if session["status"] == "completed":
+        raise HTTPException(
+            status_code=409,
+            detail="Completed sessions stay in your report history and cannot be removed here.",
+        )
+    try:
+        deleted = study_store.delete_unfinished_session(current_user.user_id, str(session_id))
+    except (OSError, sqlite3.Error):
+        raise _storage_error("delete_session") from None
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Study session not found.")
+    return None
 
 
 @router.post(

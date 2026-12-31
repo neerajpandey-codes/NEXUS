@@ -39,6 +39,11 @@ You can try it as a guest, or sign in with Google / email.
   chemistry for 45 minutes"* (Roman Hinglish works too) and NEXUS shows
   a confirm-first proposal card; confirming creates the session and
   opens it ready to study. Nothing is created without confirmation
+- **Weekly teacher report**: the dashboard shows your last 7 days —
+  studied time, average score, daily trend, streak, weak and strong
+  topics, revision tasks due/overdue, and teacher tips for what to fix
+  next. Numbers are computed from your own saved sessions; AI tips are
+  an enhancement and the report still works if a provider is down
 
 ### Tasks the AI can actually manage
 - Say *"add a task to practise DSA tomorrow at 6 PM"* — NEXUS shows a

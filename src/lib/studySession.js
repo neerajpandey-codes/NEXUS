@@ -2,7 +2,9 @@
 // maths and report wording. Kept separate from the page so they are unit
 // tested without a browser.
 
-export const STUDY_DURATIONS = [15, 25, 45, 60]
+// 5 minutes is the quick-revision / first-try option (owner decision
+// 2026-12-31); backend validation already allows 5-180 minutes.
+export const STUDY_DURATIONS = [5, 15, 25, 45, 60]
 
 const VAGUE_TOPICS = new Set([
   'study', 'studying', 'padhai', 'padhna', 'something', 'anything',
@@ -69,4 +71,34 @@ export function memoryPreview(session) {
   return weak.length
     ? `Save to Personal Memory: study session on ${session.topic}, scored ${score}, weak topics: ${weak.join(', ')}.`
     : `Save to Personal Memory: study session on ${session?.topic ?? ''}, scored ${score}, no weak topics.`
+}
+
+// Phase C2: weekly teacher report + study task labels (pure helpers).
+export function isRevisionTask(task) {
+  const title = (task?.title ?? '').trim().toLowerCase()
+  const description = (task?.description ?? '').toLowerCase()
+  return title.startsWith('revise ') || description.includes('revision from your study session')
+}
+
+export function revisionNudge(task, now = new Date()) {
+  if (!isRevisionTask(task) || task.status === 'completed' || !task.dueAt) return null
+  const due = new Date(task.dueAt)
+  if (Number.isNaN(due.getTime())) return null
+  const startOfDay = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  const days = Math.round((startOfDay(now) - startOfDay(due)) / 86400000)
+  if (days > 0) return `Revision overdue by ${days} ${days === 1 ? 'day' : 'days'} — a short session today clears it.`
+  if (days === 0) return 'Revision due today — your weak topics are waiting.'
+  return null
+}
+
+export function weeklyHeadline(summary) {
+  if (!summary?.hasData) return 'Your teacher report starts with your first session.'
+  if (summary.completedSessions === 0) return 'A session is in progress — finish the quiz to start your report.'
+  const score = summary.averageScore != null ? `, average ${summary.averageScore}/5` : ''
+  return `${summary.completedSessions} ${summary.completedSessions === 1 ? 'session' : 'sessions'} this week${score}.`
+}
+
+export function trendBarPercent(day, maxStudiedSeconds) {
+  if (!day || !maxStudiedSeconds) return 0
+  return Math.max(0, Math.min(100, Math.round((day.studiedSeconds / maxStudiedSeconds) * 100)))
 }

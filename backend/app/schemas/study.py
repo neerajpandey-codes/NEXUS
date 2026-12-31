@@ -154,3 +154,47 @@ class StudyProposalResponse(BaseModel):
     topic: str = Field(min_length=1, max_length=200)
     duration_minutes: int = Field(ge=5, le=180)
     confirmation_key: UUID
+
+
+class WeeklyTrendDay(BaseModel):
+    date: str
+    sessions: int
+    completed_sessions: int
+    studied_seconds: int
+    average_score: float | None
+
+
+class WeeklyTopicCount(BaseModel):
+    topic: str
+    count: int
+
+
+class WeeklyRevisionTask(BaseModel):
+    id: str
+    title: str
+    due_at: str | None
+    state: Literal["overdue", "due_today", "upcoming"]
+
+
+class WeeklyStudySummaryResponse(BaseModel):
+    """Last-7-days teacher report (Phase C2), deterministic-first."""
+
+    window_start: str
+    window_end: str
+    has_data: bool
+    total_sessions: int
+    completed_sessions: int
+    total_studied_seconds: int
+    average_score: float | None
+    average_percent: int | None
+    streak_days: int
+    trend: list[WeeklyTrendDay]
+    weak_topics: list[WeeklyTopicCount]
+    strong_topics: list[WeeklyTopicCount]
+    revision_tasks: list[WeeklyRevisionTask]
+    revision_due_today_count: int
+    revision_overdue_count: int
+    unfinished_topic: str | None
+    suggested_next_topic: str | None
+    tips: list[str]
+    tips_source: Literal["deterministic", "ai"]

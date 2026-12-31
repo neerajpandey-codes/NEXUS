@@ -4,6 +4,7 @@ import { useModalFocus } from '../../hooks/useModalFocus.js'
 import { completeUserTask, createUserTask, deleteUserTask, fetchUserTasks, updateUserTask } from '../../lib/api.js'
 import { browserTimeZone, groupTasksByDueDate, toLocalDateTimeInput, USER_TASKS_UPDATED_EVENT, validateTaskDraft } from '../../lib/personalWorkspace.js'
 import { getDueWithin24Hours } from '../../lib/taskReminders.js'
+import { isRevisionTask, revisionNudge } from '../../lib/studySession.js'
 
 const initialDraft = { title: '', description: '', dueAt: '' }
 
@@ -22,7 +23,8 @@ function TaskRow({ task, busy, onEdit, onComplete, onDelete, onStartStudy, compa
       {task.status === 'completed' ? <Check size={16} /> : <Circle size={15} />}
     </button>
     <div className="min-w-0 flex-1">
-      <p className={`break-words text-xs font-medium ${task.status === 'completed' ? 'text-slate-500 line-through' : 'text-slate-200'}`}>{task.title}</p>
+      <p className={`break-words text-xs font-medium ${task.status === 'completed' ? 'text-slate-500 line-through' : 'text-slate-200'}`}>{task.title}{isRevisionTask(task) && task.status !== 'completed' && <span className="ml-2 rounded-full border border-nexus-cyan/30 bg-nexus-cyan/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-nexus-cyan">Revision</span>}</p>
+      {revisionNudge(task) && <p className="mt-1 text-[10px] leading-4 text-amber-200/90">{revisionNudge(task)}</p>}
       {task.description && <p className="mt-1 whitespace-pre-wrap break-words text-[10px] leading-4 text-slate-500">{task.description}</p>}
       <p className="mt-1.5 flex items-center gap-1 text-[9px] text-slate-500"><Clock3 size={11} aria-hidden="true" />{formatDueDate(task.dueAt, task.timezone)}{task.dueAt && <span className="text-slate-600">· {task.timezone}</span>}</p>
     </div>

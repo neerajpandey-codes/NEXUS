@@ -7,6 +7,7 @@ import {
   confirmStudyMemory,
   confirmStudyRevisionTask,
   createStudySession,
+  deleteStudySession,
   fetchStudySessions,
   fetchUserTasks,
   retryStudyGrading,
@@ -53,6 +54,7 @@ export default function StudySessionPage({ initialTask = null, initialSession = 
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
   const [confirming, setConfirming] = useState('')
+  const [confirmingRemove, setConfirmingRemove] = useState(false)
   const [nowMs, setNowMs] = useState(Date.now())
   const ownerRef = useRef(auth.userId)
   ownerRef.current = auth.userId
@@ -179,7 +181,32 @@ export default function StudySessionPage({ initialTask = null, initialSession = 
     setActive(session)
     setError('')
     setConfirming('')
+    setConfirmingRemove(false)
     setAnswers(session.answers?.length === 5 ? session.answers : ['', '', '', '', ''])
+  }
+
+  const removeUnfinished = async () => {
+    if (!active || active.status === 'completed') return
+    const owner = auth.userId
+    const removingId = active.id
+    setBusy('remove')
+    setError('')
+    try {
+      await deleteStudySession(removingId)
+      if (ownerRef.current !== owner) return
+      setSessions((current) => current.filter((item) => item.id !== removingId))
+      setActive(null)
+      setTopic('')
+      setTaskId('')
+      setAnswers(['', '', '', '', ''])
+      setConfirmingRemove(false)
+    } catch (removeError) {
+      if (ownerRef.current === owner) {
+        setError(removeError.message || 'That session could not be removed. Please try again.')
+      }
+    } finally {
+      if (ownerRef.current === owner) setBusy('')
+    }
   }
 
   return <div className="mx-auto w-full max-w-4xl pb-10">
@@ -262,6 +289,18 @@ export default function StudySessionPage({ initialTask = null, initialSession = 
             <p className="text-3xl font-semibold tabular-nums text-nexus-cyan" aria-label="Time remaining">{formatCountdown(remaining)}</p>
             <p className="text-[11px] text-slate-500">{active.status === 'paused' ? 'Paused' : active.status === 'ready' ? 'Ready when you are' : 'Studying…'}</p>
           </div>}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {!confirmingRemove
+            ? <button type="button" onClick={() => setConfirmingRemove(true)} className={secondaryButton}>Remove this session &amp; start new</button>
+            : <>
+              <span className="text-xs text-slate-300">Remove “{active.topic}”? Completed reports are never removed.</span>
+              <button type="button" disabled={busy === 'remove'} onClick={removeUnfinished} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-rose-400/10 px-3 text-xs font-medium text-rose-200 disabled:opacity-50">
+                {busy === 'remove' && <LoaderCircle size={13} className="animate-spin" />}Yes, remove it
+              </button>
+              <button type="button" disabled={busy === 'remove'} onClick={() => setConfirmingRemove(false)} className={secondaryButton}>Keep it</button>
+            </>}
         </div>
 
         {active.status === 'pack_failed' && <div className="mt-4">

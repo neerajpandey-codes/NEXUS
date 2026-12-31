@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext.js'
 import PromptInput from './PromptInput.jsx'
 import DashboardOverview from './DashboardOverview.jsx'
 import TaskAgenda from './TaskAgenda.jsx'
+import WeeklyTeacherReport from './WeeklyTeacherReport.jsx'
 import { fetchUserTasks } from '../../lib/api.js'
 import { readSettingsPreferences } from '../../lib/settingsStorage.js'
 
@@ -121,6 +122,7 @@ export default function DashboardHero({ onNavigate, onPromptLaunch }) {
         </div>
       </section>
       <TaskAgenda key={auth.userId ?? 'signed-out'} userId={auth.isAuthenticated ? auth.userId : null} authLoading={auth.isLoading} compact onNavigate={onNavigate} />
+      <WeeklyTeacherReport key={`weekly-${auth.userId ?? 'signed-out'}`} userId={auth.isAuthenticated ? auth.userId : null} authLoading={auth.isLoading} onNavigate={onNavigate} />
       <DashboardOverview
         userId={auth.isAuthenticated ? auth.userId : null}
         authLoading={auth.isLoading}
